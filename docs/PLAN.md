@@ -14,15 +14,15 @@ The owner tried it on a phone: it works well. Not checked on their own: TalkBack
 - Black background and white line by default.
 - Pen, eraser, thickness, colors, undo and redo, zoom with two fingers, straight lines and shapes.
 - One canvas. The app opens on the last drawing. No list of drawings.
-- The canvas is endless.
+- The canvas has no edges. Zoom from 0.5% to 2000% (27 December 2026, it was 5% before). There must be a limit: positions are
+  kept with about seven digits, and too far out lines would be jagged when seen up close.
 - About ten colors and one of your own. The background can be changed the same way.
 - Not in the first version: bucket fill, drawing on a photo, pen pressure.
 
 ## Proposed, change if wrong
 
-- **A new app, not a fork of Fossify Paint.** Fossify uses old Android views and its own large shared library, and both would have to
-  be taken out to get this look. It has no shapes. Without bucket fill, what is left to take is small: smoothing of the line, a dot
-  for a tap, and how two fingers are told from one. These are written new, with Fossify as the guide.
+- **A new app, not a fork.** Existing drawing apps have another look and libraries of their own, and taking those out is more work
+  than writing the small part that is needed.
 - **Canvas `#000000`, bars `#111111`.** A real black canvas, and the bars keep the color of the other apps. A thin line between them.
 - **Line `#FFFFFF`**, 4 dp thick.
 - Name "Draw", package `draw.app`, license AGPL-3.0 as in Gallery and Contacts.
@@ -42,13 +42,14 @@ There is one page and a settings page.
 - **Shape** opens a menu: Line, Arrow, Rectangle, Circle. Drag from one corner to the other. Only outlines.
 - **Menu**: New drawing, Save to photos, Background color, Show all, Settings.
 - **New drawing** clears at once, with "Undo" in the message. It doesn't ask.
-- **Show all** zooms so that the whole drawing fits. On an endless canvas it is easy to get lost.
+- **Show all** zooms so that the whole drawing fits. On a canvas without edges it is easy to get lost.
 - **Settings**: light theme (bars only, never the canvas), keep screen on, save without background, source code.
 
 ## How it works
 
 - A drawing is a list of strokes: points, color, thickness, kind. Not a picture. So zooming stays sharp and undo costs nothing.
 - Thickness is what you see on the screen when you draw. Zoomed in, a line comes out finer on the canvas.
+- On the screen no line gets thinner than 1.5 pixels, or drawings would fade away far out. Saved pictures don't do that.
 - The eraser removes what is under it and doesn't paint with the background color. So the background can be changed later.
 - Finished strokes are kept as a picture for the current view, and only the stroke under the finger is drawn again. Otherwise the app
   gets slower with every line. After a move or a zoom that picture is made again, away from the main thread.
@@ -56,8 +57,8 @@ There is one page and a settings page.
 - If a second finger comes down right after the first, the short line already begun is thrown away.
 - The drawing is saved in the app's own folder after every stroke, away from the main thread, first to a new file and then
   renamed. A crash can't leave half a file.
-- Saved picture: PNG, cropped to the drawing plus a margin, in `Pictures/Draw`. The longest side is at most 4096 pixels, because an
-  endless canvas could ask for more memory than the phone has.
+- Saved picture: PNG, cropped to the drawing plus a margin, in `Pictures/Draw`. The longest side is at most 4096 pixels, because a
+  canvas without edges could ask for more memory than the phone has.
 - Sharing gives the other app the same PNG, through a `FileProvider`.
 
 ## Files

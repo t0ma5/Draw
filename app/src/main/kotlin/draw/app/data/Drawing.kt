@@ -9,10 +9,11 @@ import androidx.compose.runtime.setValue
 import kotlin.math.max
 import kotlin.math.min
 
-private const val SMALLEST = 0.05f
+// 200 screens beside each other. Much farther out, numbers of this size are too coarse for clean lines at the largest zoom.
+private const val SMALLEST = 0.005f
 private const val LARGEST = 20f
 
-// What part of the endless canvas is on the screen: on the screen = on the canvas * scale + x
+// The canvas has no edges. What part of it is on the screen: on the screen = on the canvas * scale + x
 data class Place(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
     fun canvasX(screenX: Float) = (screenX - x) / scale
     fun canvasY(screenY: Float) = (screenY - y) / scale

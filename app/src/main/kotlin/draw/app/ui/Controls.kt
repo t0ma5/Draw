@@ -58,6 +58,14 @@ fun ToolScreen(title: String, onClose: () -> Unit, action: @Composable () -> Uni
 }
 
 @Composable
+fun Group(name: Int) = Caps(
+    stringResource(name),
+    Modifier.padding(horizontal = SidePadding).padding(top = 24.dp, bottom = 4.dp).semantics { heading() },
+    MaterialTheme.typography.labelSmall,
+    MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+@Composable
 fun Setting(name: Int, note: Int?, isOn: Boolean, onChange: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(

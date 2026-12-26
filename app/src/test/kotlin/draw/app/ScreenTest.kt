@@ -11,11 +11,14 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import draw.app.data.Kind
+import draw.app.data.Place
+import draw.app.data.Stroke
 import draw.app.data.readPage
 import draw.app.ui.CanvasView
 import java.io.File
@@ -187,6 +190,23 @@ class ScreenTest {
     }
 
     @Test
+    fun `lines can be seen far zoomed out`() {
+        opened()
+        fun brightness() = maxOf(android.graphics.Color.red(colorAt(300, 299)), android.graphics.Color.red(colorAt(300, 300)))
+        rule.runOnUiThread {
+            // A normal line, a hundred screens long: at this zoom it is less than a tenth of a pixel thick
+            drawing.add(Stroke(Kind.Pen, android.graphics.Color.WHITE, 8f, floatArrayOf(0f, 30_000f, 70_000f, 30_000f)))
+            drawing.place = Place(0.01f, 0f, 0f)
+        }
+        settle()
+        assertTrue(brightness() > 120)
+        // What is erased stays away
+        rule.runOnUiThread { drawing.add(Stroke(Kind.Eraser, 0, 48f, floatArrayOf(0f, 30_000f, 70_000f, 30_000f))) }
+        settle()
+        assertTrue(brightness() < 10)
+    }
+
+    @Test
     fun `two fingers move and zoom and leave no line`() {
         opened()
         rule.runOnUiThread {
@@ -300,6 +320,22 @@ class ScreenTest {
         drag(Spot(100f, 100f), Spot(300f, 300f))
         val file = File(app.filesDir, "drawing")
         waitFor { file.exists() && file.length() > 0 && runCatching { readPage(file.inputStream(), file.length()) }.getOrNull()?.strokes?.size == 1 }
+    }
+
+    @Test
+    fun `about opens the newest release and the source`() {
+        opened()
+        label("Menu").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Settings").performClick()
+        rule.waitForIdle()
+        val version = app.packageManager.getPackageInfo(app.packageName, 0).versionName
+        rule.onNodeWithText("Running version $version. Tap to see the latest release.").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("https://github.com/t0ma5/Draw/releases/latest", shadowOf(rule.activity).nextStartedActivity.dataString)
+        rule.onNodeWithText("Source code on GitHub").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("https://github.com/t0ma5/Draw", shadowOf(rule.activity).nextStartedActivity.dataString)
     }
 
     @Test

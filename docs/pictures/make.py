@@ -175,7 +175,7 @@ def screen(name, art, bottom=1358):
 SCALE = 2
 page = Image.new("RGB", (1760 * SCALE, 1200 * SCALE), "#E3E4DF")
 phones = [
-    ("AN ENDLESS CANVAS", screen("line", night)),
+    ("A CANVAS WITHOUT EDGES", screen("line", night)),
     ("COLORS", screen("colors", flowers, 793)),
     ("SHAPES, LIGHT THEME", screen("light", shapes)),
 ]

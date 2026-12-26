@@ -100,6 +100,7 @@ class DataTest {
         assertEquals(place.canvasX(100f), moved.canvasX(140f), 0.01f)
         assertEquals(place.canvasY(200f), moved.canvasY(180f), 0.01f)
         assertEquals(20f, place.moved(1000f, 0f, 0f, 0f, 0f).scale, 0.001f)
+        assertEquals(0.005f, place.moved(0.00001f, 0f, 0f, 0f, 0f).scale, 0.00001f)
     }
 
     @Test

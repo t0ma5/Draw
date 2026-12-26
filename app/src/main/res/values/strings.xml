@@ -50,15 +50,19 @@
     <string name="share_failed">The picture could not be shared. Your drawing is still here.</string>
     <string name="keep_failed">Your latest changes could not be kept. Is the storage full?</string>
     <string name="open_failed">The last drawing could not be opened</string>
-    <string name="no_browser">No app can open this link</string>
+    <string name="no_browser">No app can open links. The address is %s</string>
 
     <!-- Settings -->
+    <string name="look">Look</string>
     <string name="light_theme">Light theme</string>
     <string name="light_theme_note">Only the bars and menus, not the drawing</string>
+    <string name="drawing">Drawing</string>
     <string name="keep_screen_on">Keep screen on</string>
     <string name="keep_screen_on_note">While you draw</string>
     <string name="without_background">Save without background</string>
     <string name="without_background_note">Also when sharing. White lines can\'t be seen on a white page.</string>
-    <string name="source_code">Source code</string>
-    <string name="source_link" translatable="false">https://github.com/t0ma5/Draw</string>
+    <string name="about">About</string>
+    <string name="updates">Check for updates</string>
+    <string name="updates_note">Running version %s. Tap to see the latest release.</string>
+    <string name="source">Source code on GitHub</string>
 </resources>

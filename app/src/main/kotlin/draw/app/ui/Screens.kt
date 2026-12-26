@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -23,6 +24,8 @@ import draw.app.DrawApp
 import draw.app.R
 import draw.app.data.Kind
 import draw.app.data.Settings
+
+private const val REPOSITORY = "https://github.com/t0ma5/Draw"
 
 @Composable
 fun Screens(app: DrawApp) {
@@ -54,21 +57,28 @@ fun Screens(app: DrawApp) {
 @Composable
 private fun SettingsPage(settings: Settings, messages: Messages, onClose: () -> Unit) {
     val context = LocalContext.current
-    val link = stringResource(R.string.source_link)
-    val noBrowser = stringResource(R.string.no_browser)
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    val noBrowser = stringResource(R.string.no_browser, REPOSITORY.removePrefix("https://"))
+
+    fun open(address: String) {
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, address.toUri()))
+        } catch (_: ActivityNotFoundException) {
+            messages.show(noBrowser)
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         ToolScreen(stringResource(R.string.settings), onClose) {
             Column(Modifier.page().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+                Group(R.string.look)
                 Setting(R.string.light_theme, R.string.light_theme_note, settings.light) { settings.light = it }
+                Group(R.string.drawing)
                 Setting(R.string.keep_screen_on, R.string.keep_screen_on_note, settings.keepScreenOn) { settings.keepScreenOn = it }
                 Setting(R.string.without_background, R.string.without_background_note, settings.withoutBackground) { settings.withoutBackground = it }
-                Press(stringResource(R.string.source_code), link.removePrefix("https://")) {
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, link.toUri()))
-                    } catch (_: ActivityNotFoundException) {
-                        messages.show(noBrowser)
-                    }
-                }
+                Group(R.string.about)
+                Press(stringResource(R.string.updates), stringResource(R.string.updates_note, version)) { open("$REPOSITORY/releases/latest") }
+                Press(stringResource(R.string.source), REPOSITORY.removePrefix("https://"), R.drawable.ic_github) { open(REPOSITORY) }
             }
         }
         MessageBar(messages, Modifier.align(Alignment.BottomCenter))

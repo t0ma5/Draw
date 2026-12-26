@@ -26,10 +26,13 @@ import kotlinx.coroutines.withContext
 // A second finger that comes this soon after the first means moving, not drawing
 private const val SECOND_FINGER_TIME = 250L
 
+// In pixels, for lines that were drawn much closer
+private const val THINNEST_ON_SCREEN = 1.5f
+
 // So many new strokes can be added to the picture without a pause that is felt
 private const val FEW = 8
 
-// The endless canvas: one finger draws, two move and zoom.
+// The canvas without edges: one finger draws, two move and zoom.
 // A View and not a Compose Canvas: it gets the points between two frames, and all of them at once.
 @SuppressLint("ViewConstructor")
 class CanvasView(context: Context, private val drawing: Drawing, private val scope: CoroutineScope) : View(context) {
@@ -71,6 +74,7 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
         canvas.drawColor(drawing.background)
         val strokes = drawing.strokes
         val place = drawing.place
+        brush.thinnest = THINNEST_ON_SCREEN / place.scale
 
         var now = kept
         if (now != null && now.place == place && now.isStartOf(strokes) && strokes.size - now.count in 1..FEW) {
@@ -126,7 +130,7 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
                 val canvas = Canvas(target)
                 val seen = RectF(place.canvasX(0f), place.canvasY(0f), place.canvasX(target.width.toFloat()), place.canvasY(target.height.toFloat()))
                 canvas.enter(place)
-                val brush = Brush()
+                val brush = Brush().apply { thinnest = THINNEST_ON_SCREEN / place.scale }
                 for (stroke in strokes) {
                     if (RectF.intersects(seen, stroke.bounds)) brush.draw(canvas, stroke)
                 }

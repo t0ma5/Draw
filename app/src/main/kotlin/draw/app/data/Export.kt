@@ -24,7 +24,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-// An endless canvas could ask for more memory than the phone has
+// A canvas without edges could ask for more memory than the phone has
 private const val LONGEST_SIDE = 4096
 private const val MARGIN = 0.06f
 

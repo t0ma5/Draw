@@ -128,10 +128,14 @@ class Brush {
         strokeJoin = Paint.Join.ROUND
     }
 
+    // No line is drawn thinner than this. For the screen: far zoomed out, lines would fade away.
+    // The eraser is twice that, or an erased line would leave a gray trace at its soft edges.
+    var thinnest = 0f
+
     // The eraser takes away what is there, so the canvas must not have the background on it yet
     fun draw(canvas: Canvas, path: Path, kind: Kind, color: Int, width: Float) {
         paint.color = color
-        paint.strokeWidth = width
+        paint.strokeWidth = max(width, if (kind == Kind.Eraser) thinnest * 2 else thinnest)
         paint.blendMode = if (kind == Kind.Eraser) BlendMode.CLEAR else null
         canvas.drawPath(path, paint)
     }
