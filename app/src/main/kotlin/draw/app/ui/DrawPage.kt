@@ -187,7 +187,7 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     when (open) {
                         Panel.Thickness -> ThicknessPanel(settings, kind == Kind.Eraser)
-                        Panel.Color -> ColorPanel(stringResource(R.string.color), settings, settings.color) { settings.color = it }
+                        Panel.Color -> ColorPanel(stringResource(R.string.line_color), settings, settings.color) { settings.color = it }
                         Panel.Background -> ColorPanel(stringResource(R.string.background_color), settings, drawing.background) { new ->
                             messages.clear()
                             drawing.changeBackground(new)

@@ -37,6 +37,7 @@
     <string name="blue">Blue</string>
     <string name="purple">Purple</string>
     <string name="pink">Pink</string>
+    <string name="line_color">Line color</string>
     <string name="own_color">Your own color</string>
     <string name="strength">Strength</string>
     <string name="brightness">Brightness</string>

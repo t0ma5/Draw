@@ -50,6 +50,9 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
     private var spare: Bitmap? = null
     private var isMaking = false
 
+    // For tests: everything that was drawn is in the picture
+    internal val isSettled get() = !isMaking && kept?.count == drawing.strokes.size
+
     private val brush = Brush()
     private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
     private val toNow = Matrix()
@@ -79,7 +82,13 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
         }
 
         val live = live
-        val added = if (now != null && now.isStartOf(strokes)) strokes.subList(now.count, strokes.size) else emptyList()
+        val added = when {
+            // The first picture isn't made yet
+            now == null -> strokes
+            now.isStartOf(strokes) -> strokes.subList(now.count, strokes.size)
+            // After undo: the old picture stays for the moment it takes to make a new one
+            else -> emptyList()
+        }
         // On a layer of its own the eraser takes away lines and not the background
         val hasEraser = live?.kind == Kind.Eraser || added.any { it.kind == Kind.Eraser }
         val saved = if (hasEraser) canvas.saveLayer(null, null) else canvas.save()

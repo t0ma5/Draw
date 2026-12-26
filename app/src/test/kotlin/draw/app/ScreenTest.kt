@@ -129,6 +129,63 @@ class ScreenTest {
         assertTrue(isBright)
     }
 
+    // What is on the canvas, at a place that is counted from its corner
+    private fun colorAt(x: Int, y: Int): Int {
+        val bitmap = picture()
+        val corner = IntArray(2)
+        canvas().getLocationInWindow(corner)
+        return bitmap.getPixel(corner[0] + x, corner[1] + y)
+    }
+
+    // Drawing the canvas is what starts making the picture, and a phone would do that by itself
+    private fun settle() {
+        rule.waitForIdle()
+        val bitmap = Bitmap.createBitmap(canvas().width, canvas().height, Bitmap.Config.ARGB_8888)
+        waitFor {
+            canvas().draw(Canvas(bitmap))
+            canvas().isSettled
+        }
+    }
+
+    @Test
+    fun `lines, undo, the eraser and the background can be seen`() {
+        opened()
+        val black = android.graphics.Color.BLACK
+        val white = android.graphics.Color.WHITE
+        val blue = android.graphics.Color.BLUE
+        assertEquals(black, colorAt(200, 300))
+
+        // At once, and also when it comes from the picture that is made in the background
+        drag(Spot(100f, 300f), Spot(200f, 300f), Spot(400f, 300f))
+        assertEquals(white, colorAt(200, 300))
+        settle()
+        assertEquals(white, colorAt(200, 300))
+
+        label("Undo").performClick()
+        settle()
+        assertEquals(black, colorAt(200, 300))
+        label("Redo").performClick()
+        settle()
+        assertEquals(white, colorAt(200, 300))
+
+        // The eraser takes the line away and not the background
+        rule.runOnUiThread { drawing.changeBackground(blue) }
+        label("Eraser").performClick()
+        rule.waitForIdle()
+        drag(Spot(200f, 200f), Spot(200f, 300f), Spot(200f, 400f))
+        assertEquals(blue, colorAt(200, 300))
+        assertEquals(white, colorAt(350, 300))
+        settle()
+        assertEquals(blue, colorAt(200, 300))
+        assertEquals(white, colorAt(350, 300))
+
+        // Moved 100 to the right
+        rule.runOnUiThread { drawing.place = drawing.place.copy(x = 100f) }
+        settle()
+        assertEquals(white, colorAt(450, 300))
+        assertEquals(blue, colorAt(300, 300))
+    }
+
     @Test
     fun `two fingers move and zoom and leave no line`() {
         opened()
