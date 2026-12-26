@@ -1,0 +1,89 @@
+# Plan
+
+Draw (`draw.app`) is a small drawing app for Android 11 and up, arm64 only. It has the look of Gallery and NoteSync. English only.
+It asks for no permissions at all, so it can't go online. No ads, no tracking.
+
+Nothing is built, locally or on GitHub, before the owner says so.
+
+**27 December 2026:** the code and tests for steps 1 to 4 and the GitHub workflow are written. Nothing has been compiled or run yet,
+so TalkBack, the largest font size and the look on a phone are not checked. Step 5 is open. A push to `main` starts a build. It is
+signed with the key of Gallery (owner, 27 December 2026).
+
+## Decided by the owner, 26 December 2026
+
+- Black background and white line by default.
+- Pen, eraser, thickness, colors, undo and redo, zoom with two fingers, straight lines and shapes.
+- One canvas. The app opens on the last drawing. No list of drawings.
+- The canvas is endless.
+- About ten colors and one of your own. The background can be changed the same way.
+- Not in the first version: bucket fill, drawing on a photo, pen pressure.
+
+## Proposed, change if wrong
+
+- **A new app, not a fork of Fossify Paint.** Fossify uses old Android views and its own large shared library, and both would have to
+  be taken out to get this look. It has no shapes. Without bucket fill, what is left to take is small: smoothing of the line, a dot
+  for a tap, and how two fingers are told from one. These are written new, with Fossify as the guide.
+- **Canvas `#000000`, bars `#111111`.** A real black canvas, and the bars keep the color of the other apps. A thin line between them.
+- **Line `#FFFFFF`**, 4 dp thick.
+- Name "Draw", package `draw.app`, license AGPL-3.0 as in Gallery and Contacts.
+- The same versions and Gradle setup as Contacts: Kotlin, Compose, minSdk 30, targetSdk 37.
+
+## The page
+
+There is one page and a settings page.
+
+| Place | What is there |
+|---|---|
+| Top row | Undo, redo, at the right share and menu |
+| Canvas | All the rest. One finger draws, two fingers move and zoom |
+| Bottom bar | Pen, eraser, shape, thickness, color. A 2 dp line under the chosen tool |
+| Above the bottom bar | Opens with a second tap or with thickness and color: a slider, or the row of colors. Closes when you draw |
+
+- **Shape** opens a menu: Line, Arrow, Rectangle, Circle. Drag from one corner to the other. Only outlines.
+- **Menu**: New drawing, Save to photos, Background color, Show all, Settings.
+- **New drawing** clears at once, with "Undo" in the message. It doesn't ask.
+- **Show all** zooms so that the whole drawing fits. On an endless canvas it is easy to get lost.
+- **Settings**: light theme (bars only, never the canvas), keep screen on, save without background, source code.
+
+## How it works
+
+- A drawing is a list of strokes: points, color, thickness, kind. Not a picture. So zooming stays sharp and undo costs nothing.
+- Thickness is what you see on the screen when you draw. Zoomed in, a line comes out finer on the canvas.
+- The eraser removes what is under it and doesn't paint with the background color. So the background can be changed later.
+- Finished strokes are kept as a picture for the current view, and only the stroke under the finger is drawn again. Otherwise the app
+  gets slower with every line. After a move or a zoom that picture is made again, away from the main thread.
+- Points between two screen updates are used too (`historySize`), or quick curves get corners.
+- If a second finger comes down right after the first, the short line already begun is thrown away.
+- The drawing is saved in the app's own folder after every stroke, away from the main thread, first to a new file and then
+  renamed. A crash can't leave half a file.
+- Saved picture: PNG, cropped to the drawing plus a margin, in `Pictures/Draw`. The longest side is at most 4096 pixels, because an
+  endless canvas could ask for more memory than the phone has.
+- Sharing gives the other app the same PNG, through a `FileProvider`.
+
+## Files
+
+| File | What is there |
+|---|---|
+| `data/Stroke.kt` | Strokes and shapes, their edges, smoothing |
+| `data/Drawing.kt` | The list, undo, redo, new |
+| `data/Store.kt` | Reading and writing the drawing |
+| `data/Export.kt` | PNG to photos and for sharing |
+| `data/Settings.kt` | Settings |
+| `ui/CanvasView.kt` | Fingers, view, drawing |
+| `ui/DrawPage.kt` | Top row, bottom bar |
+| `ui/Panels.kt` | Thickness and colors |
+| `ui/Screens.kt` | Which page is shown, and the settings |
+| `ui/Theme.kt`, `Parts.kt`, `Controls.kt`, `Messages.kt` | Copied from the design skill |
+
+## Steps
+
+1. **Start and draw**: project, look, canvas, pen, eraser, thickness, undo and redo, move and zoom, the drawing is kept.
+2. **Colors and shapes**: colors, own color, background, line, arrow, rectangle, circle.
+3. **Out**: save to photos, share, new drawing with undo, show all, settings.
+4. **Check**: tests for undo, saving, cropping and the eraser. TalkBack labels, largest font size, 360 dp wide. Icon.
+5. **First APK**, arm64, only after a yes from the owner. Then try it on the phone: how a line feels can't be tested any other way.
+
+## For the build
+
+This PC has Android platform 34 and 36, but the app needs 37.1. It also needs Gradle 9.9.4. Both have to be downloaded once
+before a local build.

@@ -1,0 +1,261 @@
+package draw.app.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import draw.app.data.Brush
+import draw.app.data.Drawing
+import draw.app.data.Kind
+import draw.app.data.LiveStroke
+import draw.app.data.Place
+import draw.app.data.Stroke
+import draw.app.data.isShape
+import kotlin.math.hypot
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+// A second finger that comes this soon after the first means moving, not drawing
+private const val SECOND_FINGER_TIME = 250L
+
+// So many new strokes can be added to the picture without a pause that is felt
+private const val FEW = 8
+
+// The endless canvas: one finger draws, two move and zoom.
+// A View and not a Compose Canvas: it gets the points between two frames, and all of them at once.
+@SuppressLint("ViewConstructor")
+class CanvasView(context: Context, private val drawing: Drawing, private val scope: CoroutineScope) : View(context) {
+    // What the next line is like. thickness: in pixels on the screen
+    var kind = Kind.Pen
+    var color = 0
+    var thickness = 1f
+    var onTouch: () -> Unit = {}
+    var onDrawn: () -> Unit = {}
+
+    // The finished strokes as a see-through picture. Only what changed since is drawn again for each frame.
+    private class Kept(val bitmap: Bitmap, val place: Place, val count: Int, val last: Stroke?) {
+        // Strokes are only added and taken away at the end, so the same one at the same place means all before are the same too
+        fun isStartOf(strokes: List<Stroke>) = count == 0 || (strokes.size >= count && strokes[count - 1] === last)
+    }
+
+    private var kept: Kept? = null
+    private var spare: Bitmap? = null
+    private var isMaking = false
+
+    private val brush = Brush()
+    private val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val toNow = Matrix()
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        // What was in the middle stays there when the phone is turned
+        if (oldWidth > 0 && oldHeight > 0) {
+            val place = drawing.place
+            drawing.place = place.copy(x = place.x + (width - oldWidth) / 2f, y = place.y + (height - oldHeight) / 2f)
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        // Compose doesn't cut off what a View draws outside of itself
+        canvas.clipRect(0, 0, width, height)
+        canvas.drawColor(drawing.background)
+        val strokes = drawing.strokes
+        val place = drawing.place
+
+        var now = kept
+        if (now != null && now.place == place && now.isStartOf(strokes) && strokes.size - now.count in 1..FEW) {
+            val bitmapCanvas = Canvas(now.bitmap)
+            bitmapCanvas.enter(place)
+            for (at in now.count until strokes.size) brush.draw(bitmapCanvas, strokes[at])
+            now = Kept(now.bitmap, place, strokes.size, strokes.last())
+            kept = now
+        }
+
+        val live = live
+        val added = if (now != null && now.isStartOf(strokes)) strokes.subList(now.count, strokes.size) else emptyList()
+        // On a layer of its own the eraser takes away lines and not the background
+        val hasEraser = live?.kind == Kind.Eraser || added.any { it.kind == Kind.Eraser }
+        val saved = if (hasEraser) canvas.saveLayer(null, null) else canvas.save()
+        if (now != null && strokes.isNotEmpty()) {
+            val zoom = place.scale / now.place.scale
+            toNow.setScale(zoom, zoom)
+            toNow.postTranslate(place.x - now.place.x * zoom, place.y - now.place.y * zoom)
+            canvas.drawBitmap(now.bitmap, toNow, smooth)
+        }
+        canvas.enter(place)
+        for (stroke in added) brush.draw(canvas, stroke)
+        if (live != null) brush.draw(canvas, live.path(), live.kind, live.color, live.width)
+        canvas.restoreToCount(saved)
+
+        val isFresh = now != null && now.place == place && now.count == strokes.size && now.isStartOf(strokes) &&
+            now.bitmap.width == width && now.bitmap.height == height
+        if (!isFresh) make(strokes, place)
+    }
+
+    private fun Canvas.enter(place: Place) {
+        translate(place.x, place.y)
+        scale(place.scale, place.scale)
+    }
+
+    // Draws all strokes away from the main thread. Only onDraw calls it: by then the spare picture is no longer on the screen.
+    private fun make(strokes: List<Stroke>, place: Place) {
+        if (isMaking || width == 0 || height == 0) return
+        isMaking = true
+        val target = spare?.takeIf { it.width == width && it.height == height }
+            ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { density = Bitmap.DENSITY_NONE }
+        spare = null
+        scope.launch {
+            withContext(Dispatchers.Default) {
+                target.eraseColor(0)
+                val canvas = Canvas(target)
+                val seen = RectF(place.canvasX(0f), place.canvasY(0f), place.canvasX(target.width.toFloat()), place.canvasY(target.height.toFloat()))
+                canvas.enter(place)
+                val brush = Brush()
+                for (stroke in strokes) {
+                    if (RectF.intersects(seen, stroke.bounds)) brush.draw(canvas, stroke)
+                }
+            }
+            spare = kept?.bitmap
+            kept = Kept(target, place, strokes.size, strokes.lastOrNull())
+            isMaking = false
+            invalidate()
+        }
+    }
+
+    // Wait: until all fingers are up, or two are down again
+    private enum class Doing { Nothing, Drawing, Moving, Wait }
+
+    private var doing = Doing.Nothing
+    private var live: LiveStroke? = null
+    private var finger = 0
+    private var startX = 0f
+    private var startY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastSpread = 0f
+
+    // Farther than a finger that wanted to stay where it is
+    private var isPulled = false
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                onTouch()
+                // Not only once for each frame
+                requestUnbufferedDispatch(event)
+                if (drawing.ready) startDrawing(event) else doing = Doing.Wait
+            }
+
+            MotionEvent.ACTION_POINTER_DOWN -> when (doing) {
+                Doing.Drawing -> if (!isPulled || event.eventTime - event.downTime < SECOND_FINGER_TIME) {
+                    live = null
+                    startMoving(event)
+                }
+                // Otherwise it is a hand that rests on the screen
+                Doing.Moving, Doing.Wait -> startMoving(event)
+                Doing.Nothing -> Unit
+            }
+
+            MotionEvent.ACTION_MOVE -> when (doing) {
+                Doing.Drawing -> follow(event)
+                Doing.Moving -> move(event)
+                else -> Unit
+            }
+
+            MotionEvent.ACTION_POINTER_UP -> when (doing) {
+                Doing.Drawing -> if (event.getPointerId(event.actionIndex) == finger) {
+                    finish(event)
+                    doing = Doing.Wait
+                }
+                Doing.Moving -> if (event.pointerCount > 2) startMoving(event, event.actionIndex) else doing = Doing.Wait
+                else -> Unit
+            }
+
+            MotionEvent.ACTION_UP -> {
+                if (doing == Doing.Drawing) finish(event)
+                doing = Doing.Nothing
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                live = null
+                doing = Doing.Nothing
+            }
+        }
+        invalidate()
+        return true
+    }
+
+    private fun startDrawing(event: MotionEvent) {
+        doing = Doing.Drawing
+        finger = event.getPointerId(0)
+        isPulled = false
+        startX = event.x
+        startY = event.y
+        lastX = event.x
+        lastY = event.y
+        val place = drawing.place
+        live = LiveStroke(kind, color, thickness / place.scale, place.canvasX(event.x), place.canvasY(event.y))
+    }
+
+    private fun follow(event: MotionEvent) {
+        val at = event.findPointerIndex(finger)
+        if (at < 0) return
+        for (past in 0 until event.historySize) addPoint(event.getHistoricalX(at, past), event.getHistoricalY(at, past))
+        addPoint(event.getX(at), event.getY(at))
+    }
+
+    private fun addPoint(x: Float, y: Float) {
+        val live = live ?: return
+        if (hypot(x - startX, y - startY) > slop) isPulled = true
+        // A tap is a dot, never a tiny shape
+        if (live.kind.isShape && !isPulled) return
+        if (hypot(x - lastX, y - lastY) < 1f) return
+        lastX = x
+        lastY = y
+        val place = drawing.place
+        live.add(place.canvasX(x), place.canvasY(y))
+    }
+
+    private fun finish(event: MotionEvent) {
+        follow(event)
+        val stroke = live?.finished()
+        live = null
+        // Android found out that it was the palm of the hand
+        if (stroke == null || event.flags and MotionEvent.FLAG_CANCELED != 0) return
+        drawing.add(stroke)
+        onDrawn()
+    }
+
+    // without: the finger that is just leaving
+    private fun startMoving(event: MotionEvent, without: Int = -1) {
+        doing = Doing.Moving
+        lookAtFingers(event, without)
+    }
+
+    private fun move(event: MotionEvent) {
+        val oldX = lastX
+        val oldY = lastY
+        val oldSpread = lastSpread
+        lookAtFingers(event)
+        // Fingers side by side say nothing about zooming
+        val zoom = if (oldSpread > slop && lastSpread > slop) lastSpread / oldSpread else 1f
+        drawing.place = drawing.place.moved(zoom, oldX, oldY, lastX, lastY)
+    }
+
+    // The middle between the fingers, and how far they are from it
+    private fun lookAtFingers(event: MotionEvent, without: Int = -1) {
+        val fingers = (0 until event.pointerCount).filter { it != without }
+        lastX = fingers.sumOf { event.getX(it).toDouble() }.toFloat() / fingers.size
+        lastY = fingers.sumOf { event.getY(it).toDouble() }.toFloat() / fingers.size
+        lastSpread = fingers.sumOf { hypot(event.getX(it) - lastX, event.getY(it) - lastY).toDouble() }.toFloat() / fingers.size
+    }
+}

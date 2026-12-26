@@ -1,0 +1,264 @@
+package draw.app
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.os.Looper
+import android.view.inspector.WindowInspector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import draw.app.data.Kind
+import draw.app.data.readPage
+import draw.app.ui.CanvasView
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+// Runs the real app without a phone, and saves pictures of it in build/screenshots
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w360dp-h740dp-xhdpi")
+class ScreenTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<MainActivity>()
+
+    private val app get() = rule.activity.application as DrawApp
+    private val drawing get() = app.drawing
+
+    // What the app does in the background comes back to the main thread, which is this one: it must get its turn
+    private fun waitFor(condition: () -> Boolean) {
+        rule.waitUntil(20_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            condition()
+        }
+        rule.waitForIdle()
+    }
+
+    private fun canvas(): CanvasView {
+        fun find(view: View): CanvasView? = when (view) {
+            is CanvasView -> view
+            is ViewGroup -> (0 until view.childCount).firstNotNullOfOrNull { find(view.getChildAt(it)) }
+            else -> null
+        }
+        return find(rule.activity.window.decorView)!!
+    }
+
+    private fun touch(action: Int, start: Long, time: Long, vararg fingers: Offset) {
+        val properties = Array(fingers.size) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
+        val places = Array(fingers.size) { MotionEvent.PointerCoords().apply { x = fingers[it].x; y = fingers[it].y; pressure = 1f; size = 1f } }
+        val event = MotionEvent.obtain(start, start + time, action, fingers.size, properties, places, 0, 0, 1f, 1f, 0, 0, 0, 0)
+        canvas().onTouchEvent(event)
+        event.recycle()
+    }
+
+    private fun drag(vararg points: Offset) = rule.runOnUiThread {
+        val start = SystemClock.uptimeMillis()
+        touch(MotionEvent.ACTION_DOWN, start, 0, points.first())
+        points.drop(1).forEachIndexed { step, point -> touch(MotionEvent.ACTION_MOVE, start, 16L * (step + 1), point) }
+        touch(MotionEvent.ACTION_UP, start, 16L * points.size, points.last())
+    }
+
+    private val secondDown = MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    private val secondUp = MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+
+    private fun label(text: String) = rule.onNodeWithContentDescription(text)
+
+    private fun picture(): Bitmap {
+        rule.waitForIdle()
+        lateinit var bitmap: Bitmap
+        rule.runOnUiThread {
+            val view = WindowInspector.getGlobalWindowViews().last()
+            bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(bitmap))
+        }
+        return bitmap
+    }
+
+    private fun screenshot(name: String) {
+        val folder = File(System.getProperty("screenshots") ?: return).apply { mkdirs() }
+        File(folder, "$name.png").outputStream().use { picture().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun opened() = waitFor { drawing.ready && canvas().width > 0 }
+
+    @Test
+    fun `a finger draws and undo takes it back`() {
+        opened()
+        label("Undo").assertIsNotEnabled()
+        drag(Offset(100f, 100f), Offset(200f, 300f), Offset(400f, 350f))
+        rule.waitForIdle()
+        assertEquals(1, drawing.strokes.size)
+        assertEquals(Kind.Pen, drawing.strokes[0].kind)
+        // 4 dp on a screen with two pixels for each
+        assertEquals(8f, drawing.strokes[0].width, 0.01f)
+        screenshot("line")
+        label("Undo").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertTrue(drawing.isEmpty)
+        label("Redo").assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(1, drawing.strokes.size)
+    }
+
+    @Test
+    fun `icons can be seen on the dark bars`() {
+        opened()
+        val area = label("Menu").fetchSemanticsNode().boundsInRoot
+        val bitmap = picture()
+        val isBright = (area.left.toInt() until area.right.toInt()).any { x ->
+            (area.top.toInt() until area.bottom.toInt()).any { y -> android.graphics.Color.red(bitmap.getPixel(x, y)) > 200 }
+        }
+        assertTrue(isBright)
+    }
+
+    @Test
+    fun `two fingers move and zoom and leave no line`() {
+        opened()
+        rule.runOnUiThread {
+            val start = SystemClock.uptimeMillis()
+            val first = Offset(200f, 400f)
+            touch(MotionEvent.ACTION_DOWN, start, 0, first)
+            touch(secondDown, start, 30, first, Offset(400f, 400f))
+            touch(MotionEvent.ACTION_MOVE, start, 60, Offset(100f, 400f), Offset(500f, 400f))
+            touch(secondUp, start, 90, Offset(100f, 400f), Offset(500f, 400f))
+            // The finger that is left doesn't draw
+            touch(MotionEvent.ACTION_MOVE, start, 120, Offset(150f, 600f))
+            touch(MotionEvent.ACTION_UP, start, 150, Offset(150f, 600f))
+        }
+        rule.waitForIdle()
+        assertTrue(drawing.strokes.isEmpty())
+        assertEquals(2f, drawing.place.scale, 0.01f)
+        // The middle between the fingers did not move
+        assertEquals(300f, drawing.place.canvasX(300f), 0.5f)
+        // Zoomed in, a line gets finer on the canvas
+        drag(Offset(100f, 100f), Offset(300f, 300f))
+        assertEquals(4f, drawing.strokes.single().width, 0.01f)
+    }
+
+    @Test
+    fun `a hand that touches later does not end the line`() {
+        opened()
+        rule.runOnUiThread {
+            val start = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, start, 0, Offset(100f, 100f))
+            touch(MotionEvent.ACTION_MOVE, start, 400, Offset(300f, 100f))
+            touch(secondDown, start, 420, Offset(300f, 100f), Offset(600f, 900f))
+            touch(MotionEvent.ACTION_MOVE, start, 440, Offset(400f, 100f), Offset(600f, 900f))
+            touch(secondUp, start, 460, Offset(400f, 100f), Offset(600f, 900f))
+            touch(MotionEvent.ACTION_UP, start, 480, Offset(400f, 100f))
+        }
+        assertEquals(400f, drawing.strokes.single().bounds.right, 5f)
+        assertEquals(1f, drawing.place.scale, 0f)
+    }
+
+    @Test
+    fun `shapes are chosen from the menu`() {
+        opened()
+        label("Shape, Line").performClick()
+        rule.waitForIdle()
+        screenshot("shapes")
+        rule.onNodeWithText("Rectangle").performClick()
+        rule.waitForIdle()
+        label("Shape, Rectangle").assertIsSelected()
+        // A tap is not a shape
+        drag(Offset(100f, 100f), Offset(102f, 101f))
+        assertTrue(drawing.isEmpty)
+        drag(Offset(100f, 100f), Offset(300f, 250f), Offset(500f, 300f))
+        assertEquals(Kind.Rectangle, drawing.strokes.single().kind)
+        assertEquals(4, drawing.strokes.single().points.size)
+    }
+
+    @Test
+    fun `a new drawing can be taken back`() {
+        opened()
+        drag(Offset(100f, 100f), Offset(300f, 300f))
+        rule.waitForIdle()
+        label("Menu").performClick()
+        rule.waitForIdle()
+        screenshot("menu")
+        rule.onNodeWithText("New drawing").performClick()
+        rule.waitForIdle()
+        assertTrue(drawing.isEmpty)
+        screenshot("new")
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        assertEquals(1, drawing.strokes.size)
+    }
+
+    @Test
+    fun `colors and thickness open above the tools`() {
+        opened()
+        label("Color").performClick()
+        label("Red").performClick()
+        rule.waitForIdle()
+        assertEquals(0xFFE53935.toInt(), app.settings.color)
+        label("Your own color").performClick()
+        rule.waitForIdle()
+        screenshot("colors")
+        label("Thickness").performClick()
+        rule.waitForIdle()
+        screenshot("thickness")
+        // Drawing closes it, with the color that was chosen
+        drag(Offset(100f, 100f), Offset(300f, 300f))
+        rule.waitForIdle()
+        assertEquals(app.settings.ownColor, drawing.strokes.single().color)
+        rule.onNodeWithContentDescription("Red").assertDoesNotExist()
+    }
+
+    @Test
+    fun `a line in the color of the new background stays readable`() {
+        opened()
+        label("Menu").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Background color").performClick()
+        rule.waitForIdle()
+        label("White").performClick()
+        rule.waitForIdle()
+        assertEquals(android.graphics.Color.WHITE, drawing.background)
+        assertEquals(android.graphics.Color.BLACK, app.settings.color)
+        screenshot("background")
+    }
+
+    @Test
+    fun `the drawing is on disk right after a line`() {
+        opened()
+        drag(Offset(100f, 100f), Offset(300f, 300f))
+        val file = File(app.filesDir, "drawing")
+        waitFor { file.exists() && file.length() > 0 && runCatching { readPage(file.inputStream(), file.length()) }.getOrNull()?.strokes?.size == 1 }
+    }
+
+    @Test
+    fun `settings in light and dark`() {
+        opened()
+        label("Menu").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Settings").performClick()
+        rule.waitForIdle()
+        screenshot("settings")
+        rule.onNodeWithText("Light theme").performClick()
+        rule.waitForIdle()
+        assertTrue(app.settings.light)
+        screenshot("settings-light")
+        label("Back").performClick()
+        rule.waitForIdle()
+        screenshot("light")
+        // The canvas stays black
+        assertEquals(android.graphics.Color.BLACK, drawing.background)
+    }
+}

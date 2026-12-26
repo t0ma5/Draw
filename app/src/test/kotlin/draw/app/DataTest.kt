@@ -1,0 +1,204 @@
+package draw.app
+
+import android.graphics.Color
+import androidx.test.core.app.ApplicationProvider
+import draw.app.data.Drawing
+import draw.app.data.Kind
+import draw.app.data.LiveStroke
+import draw.app.data.Page
+import draw.app.data.Place
+import draw.app.data.Stroke
+import draw.app.data.inkBounds
+import draw.app.data.picture
+import draw.app.data.readPage
+import draw.app.data.writePage
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], application = android.app.Application::class)
+class DataTest {
+    private fun line(vararg points: Float, kind: Kind = Kind.Pen, color: Int = Color.WHITE, width: Float = 10f) =
+        Stroke(kind, color, width, points)
+
+    private fun drawing() = Drawing().apply { open(null) }
+
+    @Test
+    fun `undo and redo go through lines, a new drawing and the background`() {
+        val drawing = drawing()
+        val first = line(0f, 0f, 10f, 10f)
+        val second = line(5f, 5f, 20f, 20f)
+        drawing.add(first)
+        drawing.changeBackground(Color.RED)
+        drawing.place = Place(2f, 3f, 4f)
+        drawing.startNew()
+        assertTrue(drawing.isEmpty)
+        assertEquals(Color.RED, drawing.background)
+        assertEquals(Place(), drawing.place)
+        drawing.add(second)
+
+        drawing.undo()
+        assertTrue(drawing.isEmpty)
+        drawing.undo()
+        assertEquals(listOf(first), drawing.strokes)
+        assertEquals(Place(2f, 3f, 4f), drawing.place)
+        drawing.undo()
+        assertEquals(Color.BLACK, drawing.background)
+        drawing.undo()
+        assertFalse(drawing.canUndo)
+
+        repeat(4) { drawing.redo() }
+        assertEquals(listOf(second), drawing.strokes)
+        assertEquals(Color.RED, drawing.background)
+        assertFalse(drawing.canRedo)
+    }
+
+    @Test
+    fun `a new line ends redo`() {
+        val drawing = drawing()
+        drawing.add(line(0f, 0f))
+        drawing.undo()
+        assertTrue(drawing.canRedo)
+        drawing.add(line(1f, 1f))
+        assertFalse(drawing.canRedo)
+    }
+
+    @Test
+    fun `all colors of a slider are one step`() {
+        val drawing = drawing()
+        drawing.changeBackground(Color.RED)
+        drawing.changeBackground(Color.GREEN)
+        drawing.changeBackground(Color.BLUE)
+        drawing.undo()
+        assertEquals(Color.BLACK, drawing.background)
+        assertFalse(drawing.canUndo)
+        drawing.redo()
+        assertEquals(Color.BLUE, drawing.background)
+        drawing.changeBackground(Color.BLACK)
+        assertFalse(drawing.canUndo)
+    }
+
+    @Test
+    fun `what was under the fingers stays there`() {
+        val place = Place(1.5f, 20f, -30f)
+        val moved = place.moved(2f, 100f, 200f, 140f, 180f)
+        assertEquals(3f, moved.scale, 0.001f)
+        assertEquals(place.canvasX(100f), moved.canvasX(140f), 0.01f)
+        assertEquals(place.canvasY(200f), moved.canvasY(180f), 0.01f)
+        assertEquals(20f, place.moved(1000f, 0f, 0f, 0f, 0f).scale, 0.001f)
+    }
+
+    @Test
+    fun `show all brings the drawing to the middle`() {
+        val drawing = drawing()
+        drawing.add(line(5000f, 5000f, 9000f, 5000f))
+        drawing.showAll(1000, 2000, 10f)
+        val place = drawing.place
+        assertEquals(500f, 7000f * place.scale + place.x, 0.5f)
+        assertEquals(1000f, 5000f * place.scale + place.y, 0.5f)
+        assertTrue(4000f * place.scale < 1000f)
+    }
+
+    @Test
+    fun `a file brings everything back`() {
+        val strokes = listOf(line(1f, 2f, 3f, 4f, 5f, 6f), line(0f, 0f, 9f, 9f, kind = Kind.Circle, color = Color.RED, width = 2.5f), line(7f, 8f, kind = Kind.Eraser))
+        val bytes = ByteArrayOutputStream().also { writePage(it, Page(strokes, Color.BLUE, Place(2f, 3f, 4f))) }.toByteArray()
+        val page = readPage(ByteArrayInputStream(bytes), bytes.size.toLong())
+        assertEquals(Color.BLUE, page.background)
+        assertEquals(Place(2f, 3f, 4f), page.place)
+        assertEquals(strokes.map { it.kind }, page.strokes.map { it.kind })
+        assertEquals(strokes.map { it.color }, page.strokes.map { it.color })
+        strokes.zip(page.strokes).forEach { (old, new) ->
+            assertEquals(old.width, new.width, 0f)
+            assertArrayEquals(old.points, new.points, 0f)
+        }
+    }
+
+    @Test
+    fun `a broken file is refused`() {
+        val bytes = ByteArrayOutputStream().also { writePage(it, Page(listOf(line(1f, 2f, 3f, 4f)), 0, Place())) }.toByteArray()
+        fun refused(broken: ByteArray) {
+            assertThrows(IOException::class.java) { readPage(ByteArrayInputStream(broken), broken.size.toLong()) }
+        }
+        for (length in bytes.indices) refused(bytes.copyOf(length))
+        refused("Something else entirely, not a drawing".toByteArray())
+        // The count of points, far too high
+        refused(bytes.copyOf().also { it[bytes.size - 4 * 4 - 4] = 0x7F })
+    }
+
+    @Test
+    fun `a line follows the finger and a tap is a dot`() {
+        val live = LiveStroke(Kind.Pen, Color.WHITE, 10f, 50f, 50f)
+        assertArrayEquals(floatArrayOf(50f, 50f), live.finished()!!.points, 0f)
+        assertEquals(10f, live.finished()!!.bounds.width(), 0.1f)
+        // More than there was room for at first
+        for (step in 1..500) live.add(50f + step, 50f)
+        val stroke = live.finished()!!
+        assertEquals(1002, stroke.points.size)
+        assertEquals(510f, stroke.bounds.width(), 0.5f)
+    }
+
+    @Test
+    fun `an almost even shape becomes even`() {
+        val live = LiveStroke(Kind.Circle, Color.WHITE, 2f, 0f, 0f)
+        assertNull(live.finished())
+        live.add(-100f, 97f)
+        assertArrayEquals(floatArrayOf(0f, 0f, -100f, 100f), live.finished()!!.points, 0f)
+        live.add(-100f, 60f)
+        assertArrayEquals(floatArrayOf(0f, 0f, -100f, 60f), live.finished()!!.points, 0f)
+    }
+
+    @Test
+    fun `a picture has the drawing, a margin and the background`() {
+        val bitmap = picture(listOf(line(1000f, 1000f, 1100f, 1000f)), Color.BLACK)!!
+        assertEquals(Color.WHITE, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+        assertEquals(Color.BLACK, bitmap.getPixel(0, 0))
+        val clear = picture(listOf(line(1000f, 1000f, 1100f, 1000f)), null)!!
+        assertEquals(0, clear.getPixel(0, 0))
+        assertNull(picture(emptyList(), Color.BLACK))
+    }
+
+    @Test
+    fun `a picture of a huge drawing stays small enough`() {
+        val bitmap = picture(listOf(line(-500_000f, 0f, 500_000f, 1000f, width = 100f)), Color.BLACK)!!
+        assertTrue(bitmap.width <= 4096 && bitmap.height <= 4096)
+    }
+
+    @Test
+    fun `erased parts are cut off and show the background`() {
+        val strokes = listOf(
+            line(0f, 0f, 100f, 0f),
+            line(1000f, 0f, 1100f, 0f),
+            line(950f, 0f, 1150f, 0f, kind = Kind.Eraser, width = 40f),
+        )
+        assertEquals(1110f, inkBounds(strokes)!!.width(), 0.5f)
+        val bitmap = picture(strokes, Color.BLUE)!!
+        // Two pixels for each one: without cutting it would be more than 2,000 wide
+        assertTrue("${bitmap.width}", bitmap.width < 700)
+        assertEquals(Color.BLUE, bitmap.getPixel(0, 0))
+        assertNull(picture(listOf(line(0f, 0f, 10f, 0f), line(0f, 0f, 10f, 0f, kind = Kind.Eraser, width = 60f)), Color.BLUE))
+    }
+
+    @Test
+    fun `the app asks for nothing`() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        val asked = app.packageManager.getPackageInfo(app.packageName, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions
+        // androidx adds one that only the app itself has
+        assertNotNull(app.packageName)
+        assertTrue(asked.orEmpty().all { it.startsWith(app.packageName) || it == "android.permission.REORDER_TASKS" })
+    }
+}
