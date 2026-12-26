@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Looper
 import android.view.inspector.WindowInspector
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -29,6 +28,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+// Not the Offset of Compose: Kotlin takes no variable number of those
+private class Spot(val x: Float, val y: Float)
 
 // Runs the real app without a phone, and saves pictures of it in build/screenshots
 @RunWith(RobolectricTestRunner::class)
@@ -59,7 +61,7 @@ class ScreenTest {
         return find(rule.activity.window.decorView)!!
     }
 
-    private fun touch(action: Int, start: Long, time: Long, vararg fingers: Offset) {
+    private fun touch(action: Int, start: Long, time: Long, vararg fingers: Spot) {
         val properties = Array(fingers.size) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
         val places = Array(fingers.size) { MotionEvent.PointerCoords().apply { x = fingers[it].x; y = fingers[it].y; pressure = 1f; size = 1f } }
         val event = MotionEvent.obtain(start, start + time, action, fingers.size, properties, places, 0, 0, 1f, 1f, 0, 0, 0, 0)
@@ -67,7 +69,7 @@ class ScreenTest {
         event.recycle()
     }
 
-    private fun drag(vararg points: Offset) = rule.runOnUiThread {
+    private fun drag(vararg points: Spot) = rule.runOnUiThread {
         val start = SystemClock.uptimeMillis()
         touch(MotionEvent.ACTION_DOWN, start, 0, points.first())
         points.drop(1).forEachIndexed { step, point -> touch(MotionEvent.ACTION_MOVE, start, 16L * (step + 1), point) }
@@ -101,7 +103,7 @@ class ScreenTest {
     fun `a finger draws and undo takes it back`() {
         opened()
         label("Undo").assertIsNotEnabled()
-        drag(Offset(100f, 100f), Offset(200f, 300f), Offset(400f, 350f))
+        drag(Spot(100f, 100f), Spot(200f, 300f), Spot(400f, 350f))
         rule.waitForIdle()
         assertEquals(1, drawing.strokes.size)
         assertEquals(Kind.Pen, drawing.strokes[0].kind)
@@ -132,14 +134,14 @@ class ScreenTest {
         opened()
         rule.runOnUiThread {
             val start = SystemClock.uptimeMillis()
-            val first = Offset(200f, 400f)
+            val first = Spot(200f, 400f)
             touch(MotionEvent.ACTION_DOWN, start, 0, first)
-            touch(secondDown, start, 30, first, Offset(400f, 400f))
-            touch(MotionEvent.ACTION_MOVE, start, 60, Offset(100f, 400f), Offset(500f, 400f))
-            touch(secondUp, start, 90, Offset(100f, 400f), Offset(500f, 400f))
+            touch(secondDown, start, 30, first, Spot(400f, 400f))
+            touch(MotionEvent.ACTION_MOVE, start, 60, Spot(100f, 400f), Spot(500f, 400f))
+            touch(secondUp, start, 90, Spot(100f, 400f), Spot(500f, 400f))
             // The finger that is left doesn't draw
-            touch(MotionEvent.ACTION_MOVE, start, 120, Offset(150f, 600f))
-            touch(MotionEvent.ACTION_UP, start, 150, Offset(150f, 600f))
+            touch(MotionEvent.ACTION_MOVE, start, 120, Spot(150f, 600f))
+            touch(MotionEvent.ACTION_UP, start, 150, Spot(150f, 600f))
         }
         rule.waitForIdle()
         assertTrue(drawing.strokes.isEmpty())
@@ -147,7 +149,7 @@ class ScreenTest {
         // The middle between the fingers did not move
         assertEquals(300f, drawing.place.canvasX(300f), 0.5f)
         // Zoomed in, a line gets finer on the canvas
-        drag(Offset(100f, 100f), Offset(300f, 300f))
+        drag(Spot(100f, 100f), Spot(300f, 300f))
         assertEquals(4f, drawing.strokes.single().width, 0.01f)
     }
 
@@ -156,12 +158,12 @@ class ScreenTest {
         opened()
         rule.runOnUiThread {
             val start = SystemClock.uptimeMillis()
-            touch(MotionEvent.ACTION_DOWN, start, 0, Offset(100f, 100f))
-            touch(MotionEvent.ACTION_MOVE, start, 400, Offset(300f, 100f))
-            touch(secondDown, start, 420, Offset(300f, 100f), Offset(600f, 900f))
-            touch(MotionEvent.ACTION_MOVE, start, 440, Offset(400f, 100f), Offset(600f, 900f))
-            touch(secondUp, start, 460, Offset(400f, 100f), Offset(600f, 900f))
-            touch(MotionEvent.ACTION_UP, start, 480, Offset(400f, 100f))
+            touch(MotionEvent.ACTION_DOWN, start, 0, Spot(100f, 100f))
+            touch(MotionEvent.ACTION_MOVE, start, 400, Spot(300f, 100f))
+            touch(secondDown, start, 420, Spot(300f, 100f), Spot(600f, 900f))
+            touch(MotionEvent.ACTION_MOVE, start, 440, Spot(400f, 100f), Spot(600f, 900f))
+            touch(secondUp, start, 460, Spot(400f, 100f), Spot(600f, 900f))
+            touch(MotionEvent.ACTION_UP, start, 480, Spot(400f, 100f))
         }
         assertEquals(400f, drawing.strokes.single().bounds.right, 5f)
         assertEquals(1f, drawing.place.scale, 0f)
@@ -177,9 +179,9 @@ class ScreenTest {
         rule.waitForIdle()
         label("Shape, Rectangle").assertIsSelected()
         // A tap is not a shape
-        drag(Offset(100f, 100f), Offset(102f, 101f))
+        drag(Spot(100f, 100f), Spot(102f, 101f))
         assertTrue(drawing.isEmpty)
-        drag(Offset(100f, 100f), Offset(300f, 250f), Offset(500f, 300f))
+        drag(Spot(100f, 100f), Spot(300f, 250f), Spot(500f, 300f))
         assertEquals(Kind.Rectangle, drawing.strokes.single().kind)
         assertEquals(4, drawing.strokes.single().points.size)
     }
@@ -187,7 +189,7 @@ class ScreenTest {
     @Test
     fun `a new drawing can be taken back`() {
         opened()
-        drag(Offset(100f, 100f), Offset(300f, 300f))
+        drag(Spot(100f, 100f), Spot(300f, 300f))
         rule.waitForIdle()
         label("Menu").performClick()
         rule.waitForIdle()
@@ -215,7 +217,7 @@ class ScreenTest {
         rule.waitForIdle()
         screenshot("thickness")
         // Drawing closes it, with the color that was chosen
-        drag(Offset(100f, 100f), Offset(300f, 300f))
+        drag(Spot(100f, 100f), Spot(300f, 300f))
         rule.waitForIdle()
         assertEquals(app.settings.ownColor, drawing.strokes.single().color)
         rule.onNodeWithContentDescription("Red").assertDoesNotExist()
@@ -238,7 +240,7 @@ class ScreenTest {
     @Test
     fun `the drawing is on disk right after a line`() {
         opened()
-        drag(Offset(100f, 100f), Offset(300f, 300f))
+        drag(Spot(100f, 100f), Spot(300f, 300f))
         val file = File(app.filesDir, "drawing")
         waitFor { file.exists() && file.length() > 0 && runCatching { readPage(file.inputStream(), file.length()) }.getOrNull()?.strokes?.size == 1 }
     }
