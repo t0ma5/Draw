@@ -5,9 +5,9 @@ It asks for no permissions at all, so it can't go online. No ads, no tracking.
 
 Nothing is built, locally or on GitHub, before the owner says so.
 
-**27 December 2026:** the code and tests for steps 1 to 4 and the GitHub workflow are written. Nothing has been compiled or run yet,
-so TalkBack, the largest font size and the look on a phone are not checked. Step 5 is open. A push to `main` starts a build. It is
-signed with the key of Gallery (owner, 27 December 2026).
+**27 December 2026:** steps 1 to 4 are written, and the third build on GitHub is green: tests, lint and the signed APK, version 0.1.3.
+The owner tried it on a phone: it works well. Not checked on their own: TalkBack and the largest font size. A push to `main` starts a build, except when only
+`.md` files changed. It is signed with the key of Gallery (owner, 27 December 2026).
 
 ## Decided by the owner, 26 December 2026
 
