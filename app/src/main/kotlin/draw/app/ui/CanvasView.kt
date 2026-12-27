@@ -6,7 +6,10 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
 import android.graphics.RectF
+import android.util.SparseArray
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -26,6 +29,15 @@ import kotlinx.coroutines.withContext
 // A second finger that comes this soon after the first means moving, not drawing
 private const val SECOND_FINGER_TIME = 250L
 
+// Longer is not a tap any more
+private const val TAP_TIME = 300L
+
+// The fingers of a tap come down together. Dots drawn quickly with two fingers don't.
+private const val TOGETHER_TIME = 120L
+
+// So long the finger rests at the end of a line until it becomes straight
+private const val HOLD_TIME = 500L
+
 // In pixels, for lines that were drawn much closer
 private const val THINNEST_ON_SCREEN = 1.5f
 
@@ -43,8 +55,11 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
     var onTouch: () -> Unit = {}
     var onDrawn: () -> Unit = {}
 
+    // A short tap with two or three fingers
+    var onTap: (Int) -> Unit = {}
+
     // The finished strokes as a see-through picture. Only what changed since is drawn again for each frame.
-    private class Kept(val bitmap: Bitmap, val place: Place, val count: Int, val last: Stroke?) {
+    private class Kept(val bitmap: Bitmap, val place: Place, val count: Int, val first: Stroke?, val last: Stroke?) {
         // Strokes are only added and taken away at the end, so the same one at the same place means all before are the same too
         fun isStartOf(strokes: List<Stroke>) = count == 0 || (strokes.size >= count && strokes[count - 1] === last)
     }
@@ -81,14 +96,16 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
             val bitmapCanvas = Canvas(now.bitmap)
             bitmapCanvas.enter(place)
             for (at in now.count until strokes.size) brush.draw(bitmapCanvas, strokes[at])
-            now = Kept(now.bitmap, place, strokes.size, strokes.last())
+            now = Kept(now.bitmap, place, strokes.size, strokes.first(), strokes.last())
             kept = now
         }
 
         val live = live
+        // Not after "New drawing" or "Bring back last drawing"
+        val isSameDrawing = now != null && now.first === strokes.firstOrNull()
         val added = when {
-            // The first picture isn't made yet
-            now == null -> strokes
+            // The first picture isn't made yet, or it shows another drawing
+            now == null || !isSameDrawing -> strokes
             now.isStartOf(strokes) -> strokes.subList(now.count, strokes.size)
             // After undo: the old picture stays for the moment it takes to make a new one
             else -> emptyList()
@@ -96,7 +113,7 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
         // On a layer of its own the eraser takes away lines and not the background
         val hasEraser = live?.kind == Kind.Eraser || added.any { it.kind == Kind.Eraser }
         val saved = if (hasEraser) canvas.saveLayer(null, null) else canvas.save()
-        if (now != null && strokes.isNotEmpty()) {
+        if (now != null && isSameDrawing) {
             val zoom = place.scale / now.place.scale
             toNow.setScale(zoom, zoom)
             toNow.postTranslate(place.x - now.place.x * zoom, place.y - now.place.y * zoom)
@@ -136,7 +153,7 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
                 }
             }
             spare = kept?.bitmap
-            kept = Kept(target, place, strokes.size, strokes.lastOrNull())
+            kept = Kept(target, place, strokes.size, strokes.firstOrNull(), strokes.lastOrNull())
             isMaking = false
             invalidate()
         }
@@ -158,8 +175,60 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
     private var isPulled = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
+    // To tell a tap with several fingers from moving: where each one came down, by its number
+    private val downs = SparseArray<PointF>()
+    private var isTap = false
+    private var mostFingers = 0
+    private var placeBefore = Place()
+
+    // Where the finger rests, to make the line straight
+    private var restX = 0f
+    private var restY = 0f
+    private val shortest = 48 * resources.displayMetrics.density
+    private val straighten = Runnable {
+        val straight = live?.straightened(shortest / drawing.place.scale) ?: return@Runnable
+        live = straight
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        invalidate()
+    }
+
+    private fun dropLive() {
+        live = null
+        removeCallbacks(straighten)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        dropLive()
+        doing = Doing.Nothing
+    }
+
+    private fun watchForTap(event: MotionEvent) {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downs.clear()
+                downs.put(event.getPointerId(0), PointF(event.x, event.y))
+                isTap = drawing.ready
+                mostFingers = 1
+                placeBefore = drawing.place
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val at = event.actionIndex
+                downs.put(event.getPointerId(at), PointF(event.getX(at), event.getY(at)))
+                mostFingers = maxOf(mostFingers, event.pointerCount)
+                if (event.eventTime - event.downTime > TOGETHER_TIME) isTap = false
+            }
+        }
+        if (event.eventTime - event.downTime > TAP_TIME || event.flags and MotionEvent.FLAG_CANCELED != 0) isTap = false
+        for (at in 0 until event.pointerCount) {
+            val down = downs.get(event.getPointerId(at)) ?: continue
+            if (hypot(event.getX(at) - down.x, event.getY(at) - down.y) > slop) isTap = false
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        watchForTap(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 onTouch()
@@ -170,7 +239,7 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
 
             MotionEvent.ACTION_POINTER_DOWN -> when (doing) {
                 Doing.Drawing -> if (!isPulled || event.eventTime - event.downTime < SECOND_FINGER_TIME) {
-                    live = null
+                    dropLive()
                     startMoving(event)
                 }
                 // Otherwise it is a hand that rests on the screen
@@ -194,12 +263,18 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
             }
 
             MotionEvent.ACTION_UP -> {
-                if (doing == Doing.Drawing) finish(event)
+                if (doing == Doing.Drawing) {
+                    finish(event)
+                } else if (isTap && mostFingers in 2..3) {
+                    // Fingers are never quite still
+                    drawing.place = placeBefore
+                    onTap(mostFingers)
+                }
                 doing = Doing.Nothing
             }
 
             MotionEvent.ACTION_CANCEL -> {
-                live = null
+                dropLive()
                 doing = Doing.Nothing
             }
         }
@@ -213,6 +288,8 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
         isPulled = false
         startX = event.x
         startY = event.y
+        restX = event.x
+        restY = event.y
         lastX = event.x
         lastY = event.y
         val place = drawing.place
@@ -229,6 +306,12 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
     private fun addPoint(x: Float, y: Float) {
         val live = live ?: return
         if (hypot(x - startX, y - startY) > slop) isPulled = true
+        if (hypot(x - restX, y - restY) > slop / 2f) {
+            restX = x
+            restY = y
+            removeCallbacks(straighten)
+            if (live.kind == Kind.Pen) postDelayed(straighten, HOLD_TIME)
+        }
         // A tap is a dot, never a tiny shape
         if (live.kind.isShape && !isPulled) return
         if (hypot(x - lastX, y - lastY) < 1f) return
@@ -241,7 +324,7 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
     private fun finish(event: MotionEvent) {
         follow(event)
         val stroke = live?.finished()
-        live = null
+        dropLive()
         // Android found out that it was the palm of the hand
         if (stroke == null || event.flags and MotionEvent.FLAG_CANCELED != 0) return
         drawing.add(stroke)

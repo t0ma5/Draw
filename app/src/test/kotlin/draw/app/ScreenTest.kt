@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -16,13 +17,19 @@ import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import draw.app.data.Drawing
 import draw.app.data.Kind
+import draw.app.data.Page
 import draw.app.data.Place
+import draw.app.data.Store
 import draw.app.data.Stroke
 import draw.app.data.readPage
+import draw.app.data.writePage
 import draw.app.ui.CanvasView
 import java.io.File
+import java.time.Duration
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -228,6 +235,183 @@ class ScreenTest {
         // Zoomed in, a line gets finer on the canvas
         drag(Spot(100f, 100f), Spot(300f, 300f))
         assertEquals(4f, drawing.strokes.single().width, 0.01f)
+    }
+
+    private fun tap(fingers: Int, moved: Float = 0f, time: Long = 120) = rule.runOnUiThread {
+        val start = SystemClock.uptimeMillis()
+        val spots = Array(fingers) { Spot(200f + 150 * it, 400f) }
+        touch(MotionEvent.ACTION_DOWN, start, 0, spots[0])
+        for (at in 1 until fingers) {
+            touch(MotionEvent.ACTION_POINTER_DOWN or (at shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), start, 10L * at, *spots.copyOf(at + 1).requireNoNulls())
+        }
+        val after = Array(fingers) { Spot(spots[it].x + moved, 400f) }
+        touch(MotionEvent.ACTION_MOVE, start, time - 40, *after)
+        for (at in fingers - 1 downTo 1) {
+            touch(MotionEvent.ACTION_POINTER_UP or (at shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), start, time - at, *after.copyOf(at + 1).requireNoNulls())
+        }
+        touch(MotionEvent.ACTION_UP, start, time, after[0])
+    }
+
+    @Test
+    fun `a tap with two fingers undoes and with three redoes`() {
+        opened()
+        drag(Spot(100f, 100f), Spot(300f, 300f))
+        drag(Spot(100f, 300f), Spot(300f, 100f))
+        // Fingers that shake a little are still a tap, and move nothing
+        tap(2, moved = 3f)
+        rule.waitForIdle()
+        assertEquals(1, drawing.strokes.size)
+        assertEquals(Place(), drawing.place)
+        tap(3)
+        rule.waitForIdle()
+        assertEquals(2, drawing.strokes.size)
+        // Too long, and too far
+        tap(2, time = 900)
+        rule.waitForIdle()
+        assertEquals(2, drawing.strokes.size)
+        tap(2, moved = 100f)
+        rule.waitForIdle()
+        assertEquals(2, drawing.strokes.size)
+        assertEquals(100f, drawing.place.x, 1f)
+    }
+
+    // A line with a rest of the finger before it ends
+    private fun dragAndHold(rest: Long, vararg points: Spot, end: Spot) {
+        val start = SystemClock.uptimeMillis()
+        rule.runOnUiThread {
+            touch(MotionEvent.ACTION_DOWN, start, 0, points.first())
+            points.drop(1).forEachIndexed { step, point -> touch(MotionEvent.ACTION_MOVE, start, 16L * (step + 1), point) }
+        }
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(rest))
+        rule.runOnUiThread {
+            touch(MotionEvent.ACTION_MOVE, start, rest + 200, end)
+            touch(MotionEvent.ACTION_UP, start, rest + 210, end)
+        }
+    }
+
+    @Test
+    fun `a line becomes straight when the finger rests at its end`() {
+        opened()
+        dragAndHold(700, Spot(100f, 300f), Spot(200f, 310f), Spot(300f, 295f), Spot(500f, 300f), end = Spot(500f, 400f))
+        val straight = drawing.strokes.single()
+        assertEquals(Kind.Line, straight.kind)
+        // The end still follows the finger
+        assertEquals(listOf(100f, 300f, 500f, 400f), straight.points.toList())
+        // Not after a short rest, and not a curve
+        dragAndHold(200, Spot(100f, 300f), Spot(200f, 310f), Spot(500f, 300f), end = Spot(500f, 302f))
+        assertEquals(Kind.Pen, drawing.strokes.last().kind)
+        dragAndHold(700, Spot(100f, 300f), Spot(300f, 600f), Spot(500f, 300f), end = Spot(500f, 302f))
+        assertEquals(Kind.Pen, drawing.strokes.last().kind)
+        assertEquals(3, drawing.strokes.size)
+    }
+
+    @Test
+    fun `full screen hides the bars and the corner brings them back`() {
+        opened()
+        drag(Spot(100f, 100f), Spot(300f, 300f))
+        rule.waitForIdle()
+        val before = canvas()
+        label("Full screen").performClick()
+        rule.waitForIdle()
+        label("Menu").assertDoesNotExist()
+        label("Pen").assertDoesNotExist()
+        assertTrue(before === canvas())
+        screenshot("full")
+        label("Show the bars").performClick()
+        rule.waitForIdle()
+        label("Menu").assertExists()
+        label("Pen").assertExists()
+        assertEquals(1, drawing.strokes.size)
+    }
+
+    private fun waitForDisk(strokes: Int, hasLast: Boolean) {
+        val file = File(app.filesDir, "drawing")
+        waitFor {
+            var last = 0
+            val page = runCatching { readPage(file.inputStream(), file.length()) { last = it } }.getOrNull()
+            page?.strokes?.size == strokes && (last != 0) == hasLast && lastFiles().size == if (hasLast) 1 else 0
+        }
+    }
+
+    // What the app finds when it starts again. From copies: the app itself may still be writing.
+    private fun startedAgain(): Drawing {
+        val copies = File(app.cacheDir, "copies").apply { deleteRecursively() }
+        app.filesDir.copyRecursively(copies)
+        val again = Drawing()
+        Store(File(copies, "drawing"), again, app.scope).start()
+        waitFor { again.ready }
+        return again
+    }
+
+    private fun lastFiles() = app.filesDir.list().orEmpty().filter { "-last-" in it }
+
+    @Test
+    fun `the last drawing is there after a new start`() {
+        opened()
+        drag(Spot(100f, 100f), Spot(300f, 300f))
+        rule.waitForIdle()
+        label("Menu").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Bring back last drawing").assertDoesNotExist()
+        rule.onNodeWithText("New drawing").performClick()
+        rule.waitForIdle()
+        drag(Spot(100f, 100f), Spot(300f, 100f))
+        drag(Spot(100f, 200f), Spot(300f, 200f))
+        waitForDisk(2, hasLast = true)
+        val first = startedAgain()
+        assertEquals(2, first.strokes.size)
+        assertEquals(1, first.last!!.strokes.size)
+
+        label("Menu").performClick()
+        rule.waitForIdle()
+        screenshot("menu-last")
+        rule.onNodeWithText("Bring back last drawing").performClick()
+        rule.waitForIdle()
+        assertEquals(1, drawing.strokes.size)
+        waitForDisk(1, hasLast = true)
+        val second = startedAgain()
+        assertEquals(1, second.strokes.size)
+        assertEquals(2, second.last!!.strokes.size)
+
+        rule.runOnUiThread { repeat(4) { drawing.undo() } }
+        waitForDisk(1, hasLast = false)
+        assertNull(startedAgain().last)
+    }
+
+    @Test
+    fun `the last drawing survives a drawing that can't be read`() {
+        opened()
+        val folder = File(app.cacheDir, "broken").apply { deleteRecursively(); mkdirs() }
+        File(folder, "drawing").writeText("broken")
+        File(folder, "drawing-last-3").outputStream().use {
+            writePage(it, Page(listOf(Stroke(Kind.Pen, -1, 8f, floatArrayOf(1f, 2f, 3f, 4f))), 0, Place()))
+        }
+        // The app is stopped both times before it writes anything
+        repeat(2) {
+            val again = Drawing()
+            Store(File(folder, "drawing"), again, app.scope).start()
+            waitFor { again.ready }
+            assertEquals(1, again.last!!.strokes.size)
+        }
+    }
+
+    @Test
+    fun `saving says when everything was erased`() {
+        opened()
+        drag(Spot(100f, 300f), Spot(300f, 300f))
+        rule.runOnUiThread { drawing.add(Stroke(Kind.Eraser, 0, 200f, floatArrayOf(100f, 300f, 300f, 300f))) }
+        rule.waitForIdle()
+        for (entry in listOf("Save to photos", "Save as SVG")) {
+            label("Menu").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText(entry).performClick()
+            waitFor { rule.onAllNodesWithText("There is nothing to save").fetchSemanticsNodes().isNotEmpty() }
+            rule.runOnUiThread { drawing.place = Place() }
+            // Goes away with the next line
+            drag(Spot(600f, 600f), Spot(601f, 600f))
+            rule.runOnUiThread { drawing.undo() }
+            waitFor { rule.onAllNodesWithText("There is nothing to save").fetchSemanticsNodes().isEmpty() }
+        }
     }
 
     @Test

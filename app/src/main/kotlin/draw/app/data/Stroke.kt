@@ -73,6 +73,25 @@ class LiveStroke(val kind: Kind, val color: Int, val width: Float, x: Float, y: 
     // null: a shape that was never pulled open
     fun finished(): Stroke? = if (kind.isShape && size < 4) null else Stroke(kind, color, width, values.copyOf(size))
 
+    // The straight line that was meant, or null: it is too short for that (least), or too far from straight
+    fun straightened(least: Float): LiveStroke? {
+        if (kind != Kind.Pen || size < 4) return null
+        val endX = values[size - 2]
+        val endY = values[size - 1]
+        val across = endX - values[0]
+        val down = endY - values[1]
+        val length = hypot(across, down)
+        if (length < least) return null
+        for (at in 2 until size - 2 step 2) {
+            val x = values[at] - values[0]
+            val y = values[at + 1] - values[1]
+            // The nearest place on the straight line
+            val part = ((x * across + y * down) / (length * length)).coerceIn(0f, 1f)
+            if (hypot(x - across * part, y - down * part) > length * 0.08f) return null
+        }
+        return LiveStroke(Kind.Line, color, width, values[0], values[1]).also { it.add(endX, endY) }
+    }
+
     // Almost a square or a circle becomes one: by hand nobody hits it exactly
     private fun evenSides() {
         val across = values[2] - values[0]
@@ -100,6 +119,18 @@ private fun linePath(points: FloatArray) = Path().apply {
     lineTo(points[points.size - 2], points[points.size - 1])
 }
 
+// The two loose ends of the head: x and y in turn
+fun arrowHead(points: FloatArray, width: Float): FloatArray {
+    val (x, y, endX, endY) = points
+    val head = min(width * 5, hypot(endX - x, endY - y) / 2)
+    val angle = atan2(endY - y, endX - x)
+    val open = (PI / 6).toFloat()
+    return floatArrayOf(
+        endX - head * cos(angle - open), endY - head * sin(angle - open),
+        endX - head * cos(angle + open), endY - head * sin(angle + open),
+    )
+}
+
 private fun shapePath(kind: Kind, width: Float, points: FloatArray) = Path().apply {
     val (x, y, endX, endY) = points
     when (kind) {
@@ -109,12 +140,10 @@ private fun shapePath(kind: Kind, width: Float, points: FloatArray) = Path().app
             moveTo(x, y)
             lineTo(endX, endY)
             if (kind == Kind.Arrow) {
-                val head = min(width * 5, hypot(endX - x, endY - y) / 2)
-                val angle = atan2(endY - y, endX - x)
-                val open = (PI / 6).toFloat()
-                moveTo(endX - head * cos(angle - open), endY - head * sin(angle - open))
+                val head = arrowHead(points, width)
+                moveTo(head[0], head[1])
                 lineTo(endX, endY)
-                lineTo(endX - head * cos(angle + open), endY - head * sin(angle + open))
+                lineTo(head[2], head[3])
             }
         }
     }
@@ -131,11 +160,12 @@ class Brush {
     // No line is drawn thinner than this. For the screen: far zoomed out, lines would fade away.
     // The eraser is twice that, or an erased line would leave a gray trace at its soft edges.
     var thinnest = 0f
+    var widensEraser = true
 
     // The eraser takes away what is there, so the canvas must not have the background on it yet
     fun draw(canvas: Canvas, path: Path, kind: Kind, color: Int, width: Float) {
         paint.color = color
-        paint.strokeWidth = max(width, if (kind == Kind.Eraser) thinnest * 2 else thinnest)
+        paint.strokeWidth = max(width, if (kind != Kind.Eraser) thinnest else if (widensEraser) thinnest * 2 else 0f)
         paint.blendMode = if (kind == Kind.Eraser) BlendMode.CLEAR else null
         canvas.drawPath(path, paint)
     }

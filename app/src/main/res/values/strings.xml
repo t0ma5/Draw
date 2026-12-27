@@ -6,13 +6,17 @@
     <string name="redo">Redo</string>
     <string name="share">Share</string>
     <string name="menu">Menu</string>
-    <string name="canvas">Canvas. One finger draws, two fingers move and zoom.</string>
+    <string name="canvas">Canvas. One finger draws, two fingers move and zoom. A tap with two fingers undoes, with three it redoes.</string>
 
     <!-- Menu -->
     <string name="new_drawing">New drawing</string>
+    <string name="bring_back">Bring back last drawing</string>
     <string name="save_to_photos">Save to photos</string>
+    <string name="save_svg">Save as SVG</string>
     <string name="show_all">Show all</string>
     <string name="background_color">Background color</string>
+    <string name="full_screen">Full screen</string>
+    <string name="show_bars">Show the bars</string>
     <string name="settings">Settings</string>
 
     <!-- Tools -->
@@ -44,8 +48,15 @@
 
     <!-- Messages -->
     <string name="new_drawing_started">New drawing started</string>
+    <string name="brought_back">Last drawing brought back</string>
+    <string name="undone">Undone. Tap with three fingers to redo.</string>
+    <string name="redone">Redone</string>
+    <string name="full_screen_note">Tap with two fingers to undo. The corner brings the bars back.</string>
     <string name="saving">Saving</string>
     <string name="saved">Saved to photos</string>
+    <string name="saved_svg">Saved as SVG</string>
+    <string name="nothing_to_save">There is nothing to save</string>
+    <string name="nothing_to_share">There is nothing to share</string>
     <string name="save_failed">The picture could not be saved. Your drawing is still here.</string>
     <string name="share_failed">The picture could not be shared. Your drawing is still here.</string>
     <string name="keep_failed">Your latest changes could not be kept. Is the storage full?</string>

@@ -26,12 +26,17 @@ data class Place(val scale: Float = 1f, val x: Float = 0f, val y: Float = 0f) {
     }
 }
 
-// Everything that is kept on disk
-class Page(val strokes: List<Stroke>, val background: Int, val place: Place)
+// Everything about one drawing that is kept on disk
+class Page(val strokes: List<Stroke>, val background: Int, val place: Place) {
+    val isEmpty get() = strokes.none { it.kind != Kind.Eraser }
+}
+
+// The drawing on the canvas, and the one before it
+private class Pages(val now: Page, val last: Page?)
 
 private sealed interface Step {
     class Add(val stroke: Stroke) : Step
-    class New(val strokes: List<Stroke>, val place: Place) : Step
+    class Switch(val before: Pages, val after: Pages) : Step
     class Background(val before: Int, val after: Int) : Step
 }
 
@@ -45,6 +50,10 @@ class Drawing {
         private set
     var place by mutableStateOf(Place())
 
+    // The one that was there before "New drawing". Only one is kept.
+    var last by mutableStateOf<Page?>(null)
+        private set
+
     private val done = mutableStateListOf<Step>()
     private val undone = mutableStateListOf<Step>()
 
@@ -57,7 +66,7 @@ class Drawing {
 
     fun page() = Page(strokes, background, place)
 
-    fun open(page: Page?) {
+    fun open(page: Page?, last: Page? = null) {
         if (page != null) {
             strokes = page.strokes
             background = page.background
@@ -65,6 +74,7 @@ class Drawing {
             done.clear()
             done.addAll(page.strokes.map { Step.Add(it) })
         }
+        this.last = last
         ready = true
     }
 
@@ -73,20 +83,37 @@ class Drawing {
         did(Step.Add(stroke))
     }
 
-    // The background stays
-    fun startNew() {
-        val step = Step.New(strokes, place)
-        strokes = emptyList()
-        place = Place()
+    // The background stays. isBlank: all of it was erased, so it isn't worth the place of the last drawing
+    fun startNew(isBlank: Boolean = false) {
+        val now = page()
+        switchTo(Pages(Page(emptyList(), background, Place()), if (isBlank || now.isEmpty) last else now))
+    }
+
+    // They change places, so the one that was on the canvas isn't lost either
+    fun bringBack() {
+        val old = last ?: return
+        switchTo(Pages(old, page().takeIf { !it.isEmpty }))
+    }
+
+    private fun switchTo(after: Pages) {
+        val step = Step.Switch(Pages(page(), last), after)
+        show(after)
         did(step)
+    }
+
+    private fun show(pages: Pages) {
+        strokes = pages.now.strokes
+        background = pages.now.background
+        place = pages.now.place
+        last = pages.last
     }
 
     fun changeBackground(color: Int) {
         if (color == background) return
         // A slider gives many colors on its way: they are one step
-        val last = done.lastOrNull() as? Step.Background
-        if (last != null) done.removeAt(done.lastIndex)
-        val before = last?.before ?: background
+        val step = done.lastOrNull() as? Step.Background
+        if (step != null) done.removeAt(done.lastIndex)
+        val before = step?.before ?: background
         background = color
         if (before != color) {
             did(Step.Background(before, color))
@@ -101,10 +128,7 @@ class Drawing {
         val step = done.removeLastOrNull() ?: return
         when (step) {
             is Step.Add -> strokes = strokes.subList(0, strokes.size - 1).toList()
-            is Step.New -> {
-                strokes = step.strokes
-                place = step.place
-            }
+            is Step.Switch -> show(step.before)
             is Step.Background -> background = step.before
         }
         undone.add(step)
@@ -115,10 +139,7 @@ class Drawing {
         val step = undone.removeLastOrNull() ?: return
         when (step) {
             is Step.Add -> strokes = strokes + step.stroke
-            is Step.New -> {
-                strokes = emptyList()
-                place = Place()
-            }
+            is Step.Switch -> show(step.after)
             is Step.Background -> background = step.after
         }
         done.add(step)

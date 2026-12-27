@@ -11,10 +11,13 @@ import draw.app.data.Stroke
 import draw.app.data.inkBounds
 import draw.app.data.picture
 import draw.app.data.readPage
+import draw.app.data.svg
 import draw.app.data.writePage
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.IOException
+import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.w3c.dom.Element
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -65,6 +69,161 @@ class DataTest {
         assertEquals(listOf(second), drawing.strokes)
         assertEquals(Color.RED, drawing.background)
         assertFalse(drawing.canRedo)
+    }
+
+    @Test
+    fun `the last drawing and the one on the canvas change places`() {
+        val drawing = drawing()
+        val first = line(0f, 0f, 10f, 10f)
+        val second = line(5f, 5f, 20f, 20f)
+        drawing.changeBackground(Color.RED)
+        drawing.add(first)
+        drawing.place = Place(2f, 3f, 4f)
+        assertNull(drawing.last)
+        drawing.startNew()
+        assertEquals(listOf(first), drawing.last!!.strokes)
+        drawing.changeBackground(Color.BLUE)
+        drawing.add(second)
+
+        drawing.bringBack()
+        assertEquals(listOf(first), drawing.strokes)
+        assertEquals(Color.RED, drawing.background)
+        assertEquals(Place(2f, 3f, 4f), drawing.place)
+        assertEquals(listOf(second), drawing.last!!.strokes)
+
+        drawing.undo()
+        assertEquals(listOf(second), drawing.strokes)
+        assertEquals(Color.BLUE, drawing.background)
+        assertEquals(listOf(first), drawing.last!!.strokes)
+        drawing.redo()
+        assertEquals(listOf(first), drawing.strokes)
+
+        repeat(4) { drawing.undo() }
+        assertEquals(listOf(first), drawing.strokes)
+        assertNull(drawing.last)
+    }
+
+    @Test
+    fun `an empty canvas never takes the place of the last drawing`() {
+        val drawing = drawing()
+        val first = line(0f, 0f, 10f, 10f)
+        drawing.add(first)
+        drawing.startNew()
+        drawing.add(line(0f, 0f, 10f, 10f, kind = Kind.Eraser))
+        drawing.startNew()
+        assertEquals(listOf(first), drawing.last!!.strokes)
+        drawing.bringBack()
+        assertEquals(listOf(first), drawing.strokes)
+        assertNull(drawing.last)
+    }
+
+    @Test
+    fun `a drawing that was erased doesn't take the place of the last one`() {
+        val drawing = drawing()
+        val first = line(0f, 0f, 10f, 10f)
+        drawing.add(first)
+        drawing.startNew()
+        drawing.add(line(5f, 5f, 20f, 20f))
+        drawing.startNew(isBlank = true)
+        assertEquals(listOf(first), drawing.last!!.strokes)
+    }
+
+    @Test
+    fun `many strokes and erasers share few masks`() {
+        val strokes = List(100) { at ->
+            val y = at * 10f
+            if (at % 10 == 9) line(50f, 0f, 50f, y, kind = Kind.Eraser) else line(0f, y, 100f + at, y)
+        }
+        assertEquals(10, parsed(svg(strokes, null)!!).getElementsByTagName("mask").length)
+    }
+
+    @Test
+    fun `a file of the first version can still be read`() {
+        val bytes = ByteArrayOutputStream()
+        DataOutputStream(bytes).apply {
+            writeInt(0x44524157)
+            writeInt(1)
+            writeInt(Color.BLUE)
+            for (value in listOf(2f, 3f, 4f)) writeFloat(value)
+            writeInt(1)
+            writeByte(0)
+            writeInt(Color.WHITE)
+            writeFloat(8f)
+            writeInt(4)
+            for (value in listOf(1f, 2f, 3f, 4f)) writeFloat(value)
+        }
+        var last = -1
+        val page = readPage(ByteArrayInputStream(bytes.toByteArray()), bytes.size().toLong()) { last = it }
+        assertEquals(0, last)
+        assertEquals(Color.BLUE, page.background)
+        assertEquals(Place(2f, 3f, 4f), page.place)
+        assertArrayEquals(floatArrayOf(1f, 2f, 3f, 4f), page.strokes.single().points, 0f)
+    }
+
+    @Test
+    fun `only an almost straight line becomes straight`() {
+        fun live(vararg points: Float) = LiveStroke(Kind.Pen, Color.RED, 8f, points[0], points[1]).also {
+            for (at in 2 until points.size step 2) it.add(points[at], points[at + 1])
+        }
+        val straight = live(0f, 0f, 100f, 6f, 200f, -5f, 300f, 0f).straightened(96f)!!.finished()!!
+        assertEquals(Kind.Line, straight.kind)
+        assertEquals(Color.RED, straight.color)
+        assertArrayEquals(floatArrayOf(0f, 0f, 300f, 0f), straight.points, 0f)
+        // A bow, a line that comes back, a short one, a dot
+        assertNull(live(0f, 0f, 150f, 80f, 300f, 0f).straightened(96f))
+        assertNull(live(0f, 0f, 400f, 0f, 200f, 0f).straightened(96f))
+        assertNull(live(0f, 0f, 50f, 0f).straightened(96f))
+        assertNull(live(0f, 0f).straightened(96f))
+    }
+
+    private fun parsed(text: String) = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(text.byteInputStream()).documentElement
+
+    @Test
+    fun `an svg has every stroke`() {
+        val text = svg(
+            listOf(
+                line(1000f, 1000f, 1100f, 1000f, 1200f, 1100f),
+                line(1000f, 1000f, 1200f, 1200f, kind = Kind.Rectangle, color = Color.RED),
+                line(1000f, 1000f, 1200f, 1100f, kind = Kind.Circle),
+                line(1000f, 1000f, 1200f, 1200f, kind = Kind.Arrow),
+                line(1100f, 1100f),
+            ),
+            Color.BLACK,
+        )!!
+        val root = parsed(text)
+        assertEquals("svg", root.tagName)
+        assertEquals(4, root.getElementsByTagName("path").length)
+        assertEquals(1, root.getElementsByTagName("ellipse").length)
+        assertEquals(0, root.getElementsByTagName("mask").length)
+        assertTrue(text.contains("fill=\"#000000\""))
+        assertTrue(text.contains("stroke=\"#FF0000\""))
+        // 200 wide, and around that half the thickness of the lines and the margin. Counted from the corner.
+        assertTrue(text, text.contains("viewBox=\"0 0 235.2 235.2\""))
+        assertTrue(text, text.contains("M17.6 17.6L67.6 17.6Q117.6 17.6 167.6 67.6L217.6 117.6"))
+        assertFalse(svg(listOf(line(0f, 0f, 9f, 9f)), null)!!.contains("<rect"))
+    }
+
+    @Test
+    fun `the eraser is a mask in an svg, only for lines before it`() {
+        val text = svg(
+            listOf(
+                line(0f, 0f, 200f, 0f),
+                line(0f, 500f, 200f, 500f),
+                line(100f, -50f, 100f, 50f, kind = Kind.Eraser, width = 40f),
+                line(0f, 10f, 200f, 10f, color = Color.RED),
+            ),
+            null,
+        )!!
+        val root = parsed(text)
+        assertEquals(1, root.getElementsByTagName("mask").length)
+        val masked = root.getElementsByTagName("g")
+        assertEquals(1, masked.length)
+        assertEquals("url(#m1)", masked.item(0).attributes.getNamedItem("mask").nodeValue)
+        assertEquals(2, (masked.item(0) as Element).getElementsByTagName("path").length)
+        assertEquals(1, root.getElementsByTagName("use").length)
+
+        assertNull(svg(emptyList(), Color.BLACK))
+        assertNull(svg(listOf(line(0f, 0f, 10f, 0f), line(0f, 0f, 10f, 0f, kind = Kind.Eraser, width = 60f)), null))
     }
 
     @Test

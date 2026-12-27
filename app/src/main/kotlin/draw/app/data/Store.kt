@@ -18,10 +18,17 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// Keeps the drawing in one small file. scope: on the main thread
+// Keeps the drawing in one small file, and the last one in another. scope: on the main thread
+//
+// The file of the drawing has the number of the file with the last one in it. A last one always gets a new file, and the old
+// file goes only after the drawing points to the new one. So whenever the app is stopped, both drawings are there.
 class Store(private val file: File, private val drawing: Drawing, private val scope: CoroutineScope) {
     // Changes that come while it is writing are one more round, not one each
     private val wanted = Channel<Unit>(Channel.CONFLATED)
+
+    // What is on disk. Only the one round that is running uses them.
+    private var keptLast: Page? = null
+    private var lastNumber = 0
 
     var openFailed by mutableStateOf(false)
     var keepFailed by mutableStateOf(false)
@@ -31,10 +38,11 @@ class Store(private val file: File, private val drawing: Drawing, private val sc
         drawing.onChange = ::keep
         scope.launch {
             val page = withContext(Dispatchers.IO) { open() }
-            drawing.open(page)
+            drawing.open(page, keptLast)
             for (round in wanted) {
                 val now = drawing.page()
-                keepFailed = !withContext(Dispatchers.IO) { write(now) }
+                val last = drawing.last
+                keepFailed = !withContext(Dispatchers.IO) { write(now, last) }
             }
         }
     }
@@ -44,21 +52,65 @@ class Store(private val file: File, private val drawing: Drawing, private val sc
         if (drawing.ready) wanted.trySend(Unit)
     }
 
-    private fun open(): Page? = try {
-        AtomicFile(file).openRead().buffered().use { readPage(it, file.length()) }
-    } catch (_: FileNotFoundException) {
-        null
-    } catch (e: IOException) {
-        Log.w("Draw", "Can't read the drawing", e)
-        // Not deleted: maybe a later version can read it
-        file.renameTo(File(file.path + ".broken"))
-        openFailed = true
-        null
+    private fun open(): Page? {
+        val page = try {
+            read(file) { lastNumber = it }
+        } catch (_: FileNotFoundException) {
+            // The first start, or the drawing was set aside the last time. Then there can still be a last one.
+            lastNumber = lastFiles().keys.maxOrNull() ?: 0
+            null
+        } catch (e: IOException) {
+            setAside(file, e)
+            openFailed = true
+            lastNumber = lastFiles().keys.maxOrNull() ?: 0
+            null
+        }
+        if (lastNumber != 0) {
+            keptLast = try {
+                read(lastFile(lastNumber)) {}
+            } catch (e: IOException) {
+                setAside(lastFile(lastNumber), e)
+                null
+            }
+        }
+        return page
+    }
+
+    private fun write(now: Page, last: Page?): Boolean {
+        var number = if (last == null) 0 else lastNumber
+        if (last != null && last !== keptLast) {
+            number = lastNumber + 1
+            if (!write(lastFile(number)) { writePage(it, last) }) return false
+        }
+        if (!write(file) { writePage(it, now, number) }) return false
+        if (last !== keptLast) {
+            keptLast = last
+            if (number != 0) lastNumber = number
+            lastFiles().filterKeys { it != number }.values.forEach { it.delete() }
+        }
+        return true
+    }
+
+    private fun lastFile(number: Int) = File(file.path + "-last-" + number)
+
+    private fun lastFiles(): Map<Int, File> {
+        val start = file.name + "-last-"
+        return file.parentFile?.listFiles().orEmpty().filter { it.name.startsWith(start) }
+            .mapNotNull { found -> found.name.removePrefix(start).toIntOrNull()?.let { it to found } }.toMap()
+    }
+
+    private fun read(from: File, onLast: (Int) -> Unit): Page =
+        AtomicFile(from).openRead().buffered().use { readPage(it, from.length(), onLast) }
+
+    // Not deleted: maybe a later version can read it
+    private fun setAside(broken: File, why: IOException) {
+        Log.w("Draw", "Can't read the drawing", why)
+        broken.renameTo(File(broken.path + ".broken"))
     }
 
     // First to a new file, so a crash can't leave half a drawing
-    private fun write(page: Page): Boolean {
-        val target = AtomicFile(file)
+    private fun write(to: File, content: (OutputStream) -> Unit): Boolean {
+        val target = AtomicFile(to)
         val stream = try {
             target.startWrite()
         } catch (e: IOException) {
@@ -67,7 +119,7 @@ class Store(private val file: File, private val drawing: Drawing, private val sc
         }
         return try {
             val buffered = stream.buffered()
-            writePage(buffered, page)
+            content(buffered)
             buffered.flush()
             target.finishWrite(stream)
             true
@@ -79,14 +131,16 @@ class Store(private val file: File, private val drawing: Drawing, private val sc
     }
 }
 
-// "DRAW" and the version of the format
+// "DRAW" and the version of the format. Version 1 knew no last drawing.
 private const val MARK = 0x44524157
-private const val VERSION = 1
+private const val VERSION = 2
 
-fun writePage(stream: OutputStream, page: Page) {
+// last: the number of the file with the last drawing, 0 = there is none
+fun writePage(stream: OutputStream, page: Page, last: Int = 0) {
     val out = DataOutputStream(stream)
     out.writeInt(MARK)
     out.writeInt(VERSION)
+    out.writeInt(last)
     out.writeInt(page.background)
     out.writeFloat(page.place.scale)
     out.writeFloat(page.place.x)
@@ -103,9 +157,13 @@ fun writePage(stream: OutputStream, page: Page) {
 }
 
 // size: of the file in bytes, so a broken one can't ask for all the memory
-fun readPage(stream: InputStream, size: Long): Page {
+fun readPage(stream: InputStream, size: Long, onLast: (Int) -> Unit = {}): Page {
     val input = DataInputStream(stream)
-    if (input.readInt() != MARK || input.readInt() != VERSION) throw IOException("Not a drawing")
+    if (input.readInt() != MARK) throw IOException("Not a drawing")
+    val version = input.readInt()
+    if (version !in 1..VERSION) throw IOException("Unknown version")
+    val last = if (version >= 2) input.readInt() else 0
+    if (last < 0) throw IOException("Broken number of the last drawing")
     val background = input.readInt()
     val place = Place(input.number(), input.number(), input.number())
     if (place.scale <= 0) throw IOException("Broken place")
@@ -121,6 +179,7 @@ fun readPage(stream: InputStream, size: Long): Page {
         if (width <= 0 || !isRight) throw IOException("Broken stroke")
         strokes.add(Stroke(kind, color, width, FloatArray(numbers) { input.number() }))
     }
+    onLast(last)
     return Page(strokes, background, place)
 }
 

@@ -7,8 +7,10 @@ import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
@@ -33,51 +35,84 @@ private const val THINNEST_LINE = 8f
 
 private const val ONE_DAY = 24 * 60 * 60 * 1000L
 
-// Makes PNG pictures. background: null = see-through
+sealed interface Exported {
+    class Done(val uri: Uri) : Exported
+
+    // Nothing was drawn, or all of it was erased
+    data object Empty : Exported
+    data object Failed : Exported
+}
+
+// Makes files of the drawing. background: null = see-through
 class Export(private val context: Context) {
-    // To Pictures/Draw. Android 11 and up need no permission for an app's own pictures.
-    suspend fun save(strokes: List<Stroke>, background: Int?): Boolean = withContext(Dispatchers.IO) {
+    // A PNG in Pictures/Draw. Android 11 and up need no permission for an app's own pictures.
+    suspend fun save(strokes: List<Stroke>, background: Int?): Exported = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
-        var uri: Uri? = null
-        attempt {
-            val bitmap = picture(strokes, background) ?: return@attempt false
+        var half: Uri? = null
+        val result = attempt<Exported> {
+            val bitmap = picture(strokes, background) ?: return@attempt Exported.Empty
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, fileName())
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName("png"))
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                 put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Draw")
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }
             val collection = MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val new = resolver.insert(collection, values) ?: return@attempt false
-            uri = new
+            val new = resolver.insert(collection, values) ?: throw IOException("No place for the picture")
+            half = new
             val stream = resolver.openOutputStream(new) ?: throw IOException("No stream")
             stream.use { write(bitmap, it) }
             // Other apps see it from here on
             resolver.update(new, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
-            uri = null
-            true
-        } ?: false.also { uri?.let { half -> attempt { resolver.delete(half, null, null) } } }
+            Exported.Done(new)
+        }
+        if (result == null) half?.let { uri -> attempt { resolver.delete(uri, null, null) } }
+        result ?: Exported.Failed
     }
 
-    // A file that another app may read
-    suspend fun share(strokes: List<Stroke>, background: Int?): Uri? = withContext(Dispatchers.IO) {
-        attempt {
-            val bitmap = picture(strokes, background) ?: return@attempt null
+    // A PNG that another app may read
+    suspend fun share(strokes: List<Stroke>, background: Int?): Exported = withContext(Dispatchers.IO) {
+        attempt<Exported> {
+            val bitmap = picture(strokes, background) ?: return@attempt Exported.Empty
             val folder = File(context.cacheDir, "share").apply { mkdirs() }
             // Not at once: the other app may still be reading the last one
             folder.listFiles()?.filter { it.lastModified() < System.currentTimeMillis() - ONE_DAY }?.forEach { it.delete() }
-            val file = File(folder, fileName())
+            val file = File(folder, fileName("png"))
             file.outputStream().use { write(bitmap, it) }
-            FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            Exported.Done(FileProvider.getUriForFile(context, "${context.packageName}.files", file))
+        } ?: Exported.Failed
+    }
+
+    // Before someone is asked where to put a file that would be empty
+    suspend fun isBlank(strokes: List<Stroke>): Boolean = withContext(Dispatchers.Default) {
+        // When it can't be found out, trying to save tells more
+        attempt { seenArea(strokes) == null } ?: false
+    }
+
+    // An SVG, into the file that was chosen in the window of Android
+    suspend fun saveSvg(strokes: List<Stroke>, background: Int?, to: Uri): Exported = withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        var isTouched = false
+        val result = attempt<Exported> {
+            val text = svg(strokes, background)?.toByteArray() ?: return@attempt Exported.Empty
+            isTouched = true
+            val stream = resolver.openOutputStream(to, "wt") ?: throw IOException("No stream")
+            stream.use { it.write(text) }
+            Exported.Done(to)
+        } ?: Exported.Failed
+        if (result !is Exported.Done) {
+            // Android has already made the file, and an empty or half one is of no use. But it can also be an older one that was
+            // chosen to be replaced: that stays when nothing was written to it.
+            val isEmpty = attempt { resolver.openFileDescriptor(to, "r")?.use { it.statSize == 0L } } ?: false
+            if (isTouched || isEmpty) attempt { DocumentsContract.deleteDocument(resolver, to) }
         }
+        result
     }
 
     private fun write(bitmap: Bitmap, stream: OutputStream) {
         if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)) throw IOException("Can't write the picture")
         bitmap.recycle()
     }
-
-    private fun fileName() = "Drawing " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.ROOT)) + ".png"
 
     // null: it failed. Storage can be full, gone or refused by the phone, and there can be too little memory.
     private inline fun <T> attempt(work: () -> T): T? = try {
@@ -91,11 +126,22 @@ class Export(private val context: Context) {
     }
 }
 
-// The drawing with a margin around it. null: there is nothing to see
-fun picture(strokes: List<Stroke>, background: Int?): Bitmap? {
-    val area = inkBounds(strokes) ?: return null
-    val margin = max(area.width(), area.height()) * MARGIN
+fun fileName(ending: String) = "Drawing " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", Locale.ROOT)) + "." + ending
+
+// The strokes on a see-through picture. area: the part of the canvas that is on it
+private class Drawn(val bitmap: Bitmap, val area: RectF, val scale: Float, val margin: Float)
+
+private fun inkArea(strokes: List<Stroke>): RectF? = inkBounds(strokes)?.also { area ->
+    val margin = marginOf(area)
     area.inset(-margin, -margin)
+}
+
+private fun marginOf(area: RectF) = max(area.width(), area.height()) * MARGIN
+
+// least: in pixels, no line is drawn thinner than that
+private fun drawn(strokes: List<Stroke>, least: Float): Drawn? {
+    val margin = marginOf(inkBounds(strokes) ?: return null)
+    val area = inkArea(strokes) ?: return null
     val wanted = max(2f, THINNEST_LINE / (thinnest(strokes) ?: 1f))
     val scale = min(wanted, LONGEST_SIDE / max(area.width(), area.height()))
     val width = (area.width() * scale).roundToInt().coerceIn(1, LONGEST_SIDE)
@@ -106,19 +152,45 @@ fun picture(strokes: List<Stroke>, background: Int?): Bitmap? {
     canvas.scale(scale, scale)
     canvas.translate(-area.left, -area.top)
     val brush = Brush()
+    brush.thinnest = least / scale
+    // Rather too much on the picture than ink that is there and doesn't count
+    brush.widensEraser = false
     for (stroke in strokes) brush.draw(canvas, stroke)
+    return Drawn(bitmap, area, scale, margin)
+}
 
-    val erased = strokes.any { it.kind == Kind.Eraser }
-    if (!erased) {
+// What was erased at the edges must not leave an empty part there. null: all of it was erased
+private fun crop(drawn: Drawn): Rect? {
+    val left = visible(drawn.bitmap) ?: return null
+    val space = (drawn.margin * drawn.scale).roundToInt()
+    left.inset(-space, -space)
+    return left.takeIf { it.intersect(0, 0, drawn.bitmap.width, drawn.bitmap.height) }
+}
+
+private fun List<Stroke>.haveEraser() = any { it.kind == Kind.Eraser }
+
+// The part of the canvas that belongs on a picture, with a margin. null: there is nothing to see
+fun seenArea(strokes: List<Stroke>): RectF? {
+    if (!strokes.haveEraser()) return inkArea(strokes)
+    // Thin lines in a wide drawing must count too
+    val drawn = drawn(strokes, 1.5f) ?: return null
+    val left = crop(drawn)
+    drawn.bitmap.recycle()
+    if (left == null) return null
+    val scale = drawn.scale
+    val area = drawn.area
+    return RectF(area.left + left.left / scale, area.top + left.top / scale, area.left + left.right / scale, area.top + left.bottom / scale)
+}
+
+// The drawing with a margin around it. null: there is nothing to see
+fun picture(strokes: List<Stroke>, background: Int?): Bitmap? {
+    val drawn = drawn(strokes, 0f) ?: return null
+    val bitmap = drawn.bitmap
+    if (!strokes.haveEraser()) {
         if (background != null) Canvas(bitmap).drawColor(background, BlendMode.DST_OVER)
         return bitmap
     }
-
-    // What was erased at the edges must not leave an empty part there
-    val left = visible(bitmap) ?: return null.also { bitmap.recycle() }
-    val space = (margin * scale).roundToInt()
-    left.inset(-space, -space)
-    if (!left.intersect(0, 0, width, height)) return null
+    val left = crop(drawn) ?: return null.also { bitmap.recycle() }
     val result = Bitmap.createBitmap(left.width(), left.height(), Bitmap.Config.ARGB_8888)
     Canvas(result).apply {
         if (background != null) drawColor(background)

@@ -9,11 +9,15 @@ Nothing is built, locally or on GitHub, before the owner says so.
 The owner tried it on a phone: it works well. Not checked on their own: TalkBack and the largest font size. A push to `main` starts a build, except when only
 `.md` files changed. It is signed with the key of Gallery (owner, 27 December 2026).
 
+**28 December 2026:** six additions are written: bring back the last drawing, taps to undo and redo, hold to straighten, full screen,
+save as SVG, and a message when there is nothing to save. How the taps and the hold feel can only be tried on a phone.
+
 ## Decided by the owner, 26 December 2026
 
 - Black background and white line by default.
 - Pen, eraser, thickness, colors, undo and redo, zoom with two fingers, straight lines and shapes.
 - One canvas. The app opens on the last drawing. No list of drawings.
+- 28 December 2026: bring back the last drawing, taps to undo and redo, hold to straighten, full screen, SVG. No pen for tablets.
 - The canvas has no edges. Zoom from 0.5% to 2000% (27 December 2026, it was 5% before). There must be a limit: positions are
   kept with about seven digits, and too far out lines would be jagged when seen up close.
 - About ten colors and one of your own. The background can be changed the same way.
@@ -34,14 +38,21 @@ There is one page and a settings page.
 
 | Place | What is there |
 |---|---|
-| Top row | Undo, redo, at the right share and menu |
+| Top row | Undo, redo, at the right full screen, share and menu |
 | Canvas | All the rest. One finger draws, two fingers move and zoom |
 | Bottom bar | Pen, eraser, shape, thickness, color. A 2 dp line under the chosen tool |
 | Above the bottom bar | Opens with a second tap or with thickness and color: a slider, or the row of colors. Closes when you draw |
 
 - **Shape** opens a menu: Line, Arrow, Rectangle, Circle. Drag from one corner to the other. Only outlines.
-- **Menu**: New drawing, Save to photos, Background color, Show all, Settings.
-- **New drawing** clears at once, with "Undo" in the message. It doesn't ask.
+- **Menu**: New drawing, Bring back last drawing, Save to photos, Save as SVG, Show all, Background color, Settings. What does nothing
+  is left out. Full screen is an icon in the top row, or the menu would be too long.
+- **New drawing** clears at once, with "Undo" in the message. It doesn't ask, because the old one is kept as the last drawing.
+- **A tap** with two fingers undoes, with three it redoes: shorter than 0.3 seconds, the fingers come down together, and
+  none moves. A message says so, or a tap that wasn't meant could take a line away unseen.
+- **Hold**: half a second of rest at the end of a pen line makes it straight, but only if it is nearly straight already. Until the
+  finger is lifted, the end still follows it. So a rest after a straight part, at the corner of an "L", makes one line of it all: lift the
+  finger there, or undo.
+- **Full screen** hides the bars of Android too. The button in the corner or Back ends it.
 - **Show all** zooms so that the whole drawing fits. On a canvas without edges it is easy to get lost.
 - **Settings**: light theme (bars only, never the canvas), keep screen on, save without background, source code.
 
@@ -59,6 +70,10 @@ There is one page and a settings page.
   renamed. A crash can't leave half a file.
 - Saved picture: PNG, cropped to the drawing plus a margin, in `Pictures/Draw`. The longest side is at most 4096 pixels, because a
   canvas without edges could ask for more memory than the phone has.
+- The last drawing has a file of its own. The file of the drawing points to it, and is written after it: whenever the app is stopped,
+  both are there.
+- SVG: Android's own window asks where to put it, so no access to files is needed. There is no eraser in SVG, so erased lines get a
+  mask.
 - Sharing gives the other app the same PNG, through a `FileProvider`.
 
 ## Files
@@ -69,6 +84,7 @@ There is one page and a settings page.
 | `data/Drawing.kt` | The list, undo, redo, new |
 | `data/Store.kt` | Reading and writing the drawing |
 | `data/Export.kt` | PNG to photos and for sharing |
+| `data/Svg.kt` | The drawing as SVG |
 | `data/Settings.kt` | Settings |
 | `ui/CanvasView.kt` | Fingers, view, drawing |
 | `ui/DrawPage.kt` | Top row, bottom bar |
@@ -83,6 +99,12 @@ There is one page and a settings page.
 3. **Out**: save to photos, share, new drawing with undo, show all, settings.
 4. **Check**: tests for undo, saving, cropping and the eraser. TalkBack labels, largest font size, 360 dp wide. Icon.
 5. **First APK**, arm64, only after a yes from the owner. Then try it on the phone: how a line feels can't be tested any other way.
+6. **More**: the six additions of 28 December 2026.
+
+## Releases
+
+Only when the owner asks. The text is in `docs/RELEASE.md` and has only the news of that version. GitHub builds, signs and publishes when
+`android.yml` is started by hand with "release". A push never publishes. Older releases stay.
 
 ## For the build
 
