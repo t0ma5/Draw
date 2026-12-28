@@ -14,6 +14,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Log
 import androidx.core.content.FileProvider
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
@@ -32,6 +33,9 @@ private const val MARGIN = 0.06f
 
 // Lines that were drawn zoomed in get enough pixels too
 private const val THINNEST_LINE = 8f
+
+// In bytes, about a million lines
+private const val LARGEST_FILE = 64_000_000L
 
 private const val ONE_DAY = 24 * 60 * 60 * 1000L
 
@@ -90,14 +94,33 @@ class Export(private val context: Context) {
     }
 
     // An SVG, into the file that was chosen in the window of Android
-    suspend fun saveSvg(strokes: List<Stroke>, background: Int?, to: Uri): Exported = withContext(Dispatchers.IO) {
+    suspend fun saveSvg(strokes: List<Stroke>, background: Int?, to: Uri): Exported = write(to) { svg(strokes, background)?.toByteArray() }
+
+    // The drawing itself, which can be opened again
+    suspend fun saveDrawing(page: Page, to: Uri): Exported = write(to) {
+        ByteArrayOutputStream().also { writePage(it, page) }.toByteArray()
+    }
+
+    // null: it is no drawing, or it can't be read
+    suspend fun read(from: Uri): Page? = withContext(Dispatchers.IO) {
+        attempt {
+            val resolver = context.contentResolver
+            // Not every app tells how large its files are
+            val size = attempt { resolver.openFileDescriptor(from, "r")?.use { it.statSize } }?.takeIf { it > 0 } ?: LARGEST_FILE
+            val stream = resolver.openInputStream(from) ?: throw IOException("No stream")
+            stream.buffered().use { readPage(it, size) }
+        }
+    }
+
+    // content: null = there is nothing to see
+    private suspend fun write(to: Uri, content: () -> ByteArray?): Exported = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         var isTouched = false
         val result = attempt<Exported> {
-            val text = svg(strokes, background)?.toByteArray() ?: return@attempt Exported.Empty
+            val bytes = content() ?: return@attempt Exported.Empty
             isTouched = true
             val stream = resolver.openOutputStream(to, "wt") ?: throw IOException("No stream")
-            stream.use { it.write(text) }
+            stream.use { it.write(bytes) }
             Exported.Done(to)
         } ?: Exported.Failed
         if (result !is Exported.Done) {

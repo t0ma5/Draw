@@ -75,10 +75,11 @@ private class SvgText(private val area: RectF) {
 
     fun stroke(stroke: Stroke, color: String = colorText(stroke.color), name: String? = null): String {
         val id = if (name == null) "" else " id=\"$name\""
-        val look = "stroke=\"$color\" stroke-width=\"${number(stroke.width)}\"/>"
+        val fill = if (stroke.kind.isFilled) "fill=\"$color\" " else ""
+        val look = "${fill}stroke=\"$color\" stroke-width=\"${number(stroke.width)}\"/>"
         val points = stroke.points
         // A flat one is only a line, and SVG doesn't show an ellipse without a height
-        if (stroke.kind == Kind.Circle && points[0] != points[2] && points[1] != points[3]) {
+        if (stroke.kind.isCircle && points[0] != points[2] && points[1] != points[3]) {
             val middle = "cx=\"${across((points[0] + points[2]) / 2)}\" cy=\"${down((points[1] + points[3]) / 2)}\""
             return "<ellipse$id $middle rx=\"${number(abs(points[2] - points[0]) / 2)}\" ry=\"${number(abs(points[3] - points[1]) / 2)}\" $look"
         }
@@ -97,13 +98,13 @@ private class SvgText(private val area: RectF) {
                 }
                 append("L").point(points[points.size - 2], points[points.size - 1])
             }
-            Kind.Rectangle -> {
+            Kind.Rectangle, Kind.FilledRectangle -> {
                 append("L").point(points[2], points[1])
                 append("L").point(points[2], points[3])
                 append("L").point(points[0], points[3])
                 append("Z")
             }
-            Kind.Line, Kind.Circle -> append("L").point(points[2], points[3])
+            Kind.Line, Kind.Circle, Kind.FilledCircle -> append("L").point(points[2], points[3])
             Kind.Arrow -> {
                 append("L").point(points[2], points[3])
                 val head = arrowHead(points, stroke.width)

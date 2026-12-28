@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -57,6 +58,7 @@ import draw.app.DrawApp
 import draw.app.R
 import draw.app.data.Exported
 import draw.app.data.Kind
+import draw.app.data.Page
 import draw.app.data.fileName
 import draw.app.data.isShape
 import kotlinx.coroutines.flow.first
@@ -64,7 +66,7 @@ import kotlinx.coroutines.launch
 
 private enum class Panel { Thickness, Color, Background }
 
-private val shapes = listOf(Kind.Line, Kind.Arrow, Kind.Rectangle, Kind.Circle)
+private val shapes = listOf(Kind.Line, Kind.Arrow, Kind.Rectangle, Kind.Circle, Kind.FilledRectangle, Kind.FilledCircle)
 
 private val Kind.icon
     get() = when (this) {
@@ -74,6 +76,8 @@ private val Kind.icon
         Kind.Arrow -> R.drawable.ic_arrow
         Kind.Rectangle -> R.drawable.ic_rectangle
         Kind.Circle -> R.drawable.ic_circle
+        Kind.FilledRectangle -> R.drawable.ic_filled_rectangle
+        Kind.FilledCircle -> R.drawable.ic_filled_circle
     }
 
 private val Kind.text
@@ -84,6 +88,8 @@ private val Kind.text
         Kind.Arrow -> R.string.arrow
         Kind.Rectangle -> R.string.rectangle
         Kind.Circle -> R.string.circle
+        Kind.FilledRectangle -> R.string.filled_rectangle
+        Kind.FilledCircle -> R.string.filled_circle
     }
 
 @Composable
@@ -97,11 +103,13 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
     var lastShape by rememberSaveable { mutableStateOf(if (kind.isShape) kind else Kind.Line) }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
     var isBusy by remember { mutableStateOf(false) }
+    var asksSave by rememberSaveable { mutableStateOf(false) }
     var isFull by rememberSaveable { mutableStateOf(false) }
 
     val newText = stringResource(R.string.new_drawing_started)
     val broughtBackText = stringResource(R.string.brought_back)
     val undoneText = stringResource(R.string.undone)
+    val redoLabel = stringResource(R.string.redo)
     val redoneText = stringResource(R.string.redone)
     val fullText = stringResource(R.string.full_screen_note)
     val savingText = stringResource(R.string.saving)
@@ -109,12 +117,23 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
     val saveFailedText = stringResource(R.string.save_failed)
     val shareFailedText = stringResource(R.string.share_failed)
     val savedSvgText = stringResource(R.string.saved_svg)
+    val savedDrawingText = stringResource(R.string.saved_drawing)
+    val openedText = stringResource(R.string.drawing_opened)
+    val notOpenedText = stringResource(R.string.not_opened)
     val emptyText = stringResource(R.string.nothing_to_save)
     val emptyShareText = stringResource(R.string.nothing_to_share)
 
     fun background() = if (settings.withoutBackground) null else drawing.background
 
-    fun save() {
+    fun tell(result: Exported, done: String) = messages.show(
+        when (result) {
+            is Exported.Done -> done
+            Exported.Empty -> emptyText
+            Exported.Failed -> saveFailedText
+        },
+    )
+
+    fun savePicture() {
         if (isBusy) return
         isBusy = true
         messages.show(savingText)
@@ -122,66 +141,93 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
         app.scope.launch {
             val result = app.export.save(drawing.strokes, background())
             isBusy = false
-            messages.show(
-                when (result) {
-                    is Exported.Done -> savedText
-                    Exported.Empty -> emptyText
-                    Exported.Failed -> saveFailedText
-                },
-            )
+            tell(result, savedText)
         }
     }
 
-    // Android asks where to put it, so the app needs no access to files
+    // Android asks where to put a file and which one to open, so the app needs no access to files.
+    // It may close the app while its window is open. Then the drawing is read again first.
     val chooseSvg = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/svg+xml")) { file ->
         if (file == null) return@rememberLauncherForActivityResult
         app.scope.launch {
-            // Android may have closed the app while its window was open
             snapshotFlow { drawing.ready }.first { it }
-            val result = app.export.saveSvg(drawing.strokes, background(), file)
-            messages.show(
-                when (result) {
-                    is Exported.Done -> savedSvgText
-                    Exported.Empty -> emptyText
-                    Exported.Failed -> saveFailedText
-                },
-            )
+            tell(app.export.saveSvg(drawing.strokes, background(), file), savedSvgText)
         }
     }
 
-    fun startNew() {
-        fun start(isBlank: Boolean) {
-            panel = null
-            drawing.startNew(isBlank)
-            messages.show(newText) { drawing.undo() }
+    // Android knows no type for these files. With this one it leaves the name as it is.
+    val chooseDrawing = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { file ->
+        if (file == null) return@rememberLauncherForActivityResult
+        app.scope.launch {
+            snapshotFlow { drawing.ready }.first { it }
+            tell(app.export.saveDrawing(drawing.page(), file), savedDrawingText)
         }
-        val strokes = drawing.strokes
-        // Only the eraser can make a drawing blank, and looking for that takes a moment
-        if (strokes.none { it.kind == Kind.Eraser }) return start(false)
+    }
+
+    // Before Android asks where to put a file that would be empty
+    fun chooseFile(chooser: ActivityResultLauncher<String>, ending: String) {
         if (isBusy) return
         isBusy = true
         scope.launch {
             try {
-                val isBlank = app.export.isBlank(strokes)
-                start(isBlank && drawing.strokes === strokes)
-            } finally {
-                isBusy = false
-            }
-        }
-    }
-
-    fun saveSvg() {
-        if (isBusy) return
-        isBusy = true
-        scope.launch {
-            try {
-                if (app.export.isBlank(drawing.strokes)) messages.show(emptyText) else chooseSvg.launch(fileName("svg"))
+                if (app.export.isBlank(drawing.strokes)) messages.show(emptyText) else chooser.launch(fileName(ending))
             } catch (_: ActivityNotFoundException) {
                 messages.show(saveFailedText)
             } finally {
                 isBusy = false
             }
         }
+    }
+
+    // next: null = an empty one
+    fun start(next: Page?, isBlank: Boolean) {
+        panel = null
+        if (next == null) {
+            drawing.startNew(isBlank)
+        } else {
+            drawing.startNew(isBlank, next)
+            // It can come from a phone with another screen
+            drawing.showAll(canvasSize.width, canvasSize.height, 4 * density)
+            if (settings.color == drawing.background) settings.color = readableOn(drawing.background)
+        }
+        messages.show(if (next == null) newText else openedText) { drawing.undo() }
+    }
+
+    fun startNew() {
+        val strokes = drawing.strokes
+        // Only the eraser can make a drawing blank, and looking for that takes a moment
+        if (strokes.none { it.kind == Kind.Eraser }) return start(null, false)
+        if (isBusy) return
+        isBusy = true
+        scope.launch {
+            try {
+                val isBlank = app.export.isBlank(strokes)
+                start(null, isBlank && drawing.strokes === strokes)
+            } finally {
+                isBusy = false
+            }
+        }
+    }
+
+    val chooseToOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { file ->
+        if (file == null) return@rememberLauncherForActivityResult
+        app.scope.launch {
+            snapshotFlow { drawing.ready }.first { it }
+            val next = app.export.read(file)
+            if (next == null) {
+                messages.show(notOpenedText)
+                return@launch
+            }
+            val strokes = drawing.strokes
+            val isBlank = strokes.any { it.kind == Kind.Eraser } && app.export.isBlank(strokes)
+            start(next, isBlank && drawing.strokes === strokes)
+        }
+    }
+
+    fun openDrawing() = try {
+        chooseToOpen.launch(arrayOf("*/*"))
+    } catch (_: ActivityNotFoundException) {
+        messages.show(notOpenedText)
     }
 
     fun share() {
@@ -223,6 +269,14 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
         }
     }
 
+    if (asksSave) {
+        ChoiceBox(stringResource(R.string.save), { asksSave = false }) {
+            Press(stringResource(R.string.save_picture), stringResource(R.string.save_picture_note)) { asksSave = false; savePicture() }
+            Press(stringResource(R.string.save_svg), stringResource(R.string.save_svg_note)) { asksSave = false; chooseFile(chooseSvg, "svg") }
+            Press(stringResource(R.string.drawing), stringResource(R.string.save_drawing_note)) { asksSave = false; chooseFile(chooseDrawing, "draw") }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding()) {
         if (!isFull) TopRow {
             // What "Undo" in a message would bring back can be another step by then
@@ -249,9 +303,9 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
                             messages.show(broughtBackText) { drawing.undo() }
                         })
                     }
+                    if (hasInk) add(Choice(R.string.save) { asksSave = true })
+                    add(Choice(R.string.open_drawing) { openDrawing() })
                     if (hasInk) {
-                        add(Choice(R.string.save_to_photos) { save() })
-                        add(Choice(R.string.save_svg) { saveSvg() })
                         add(Choice(R.string.show_all) { drawing.showAll(canvasSize.width, canvasSize.height, 4 * density) })
                     }
                     add(Choice(R.string.background_color) { panel = Panel.Background })
@@ -275,7 +329,7 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
                         // Said in words, or a tap that wasn't meant could take a line away unseen
                         if (fingers == 2 && drawing.canUndo) {
                             drawing.undo()
-                            messages.show(undoneText)
+                            messages.show(undoneText, redoLabel) { drawing.redo() }
                         } else if (fingers == 3 && drawing.canRedo) {
                             drawing.redo()
                             messages.show(redoneText)
@@ -285,6 +339,8 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
                     it.color = settings.color
                     it.thickness = (if (kind == Kind.Eraser) settings.eraserWidth else settings.penWidth) * density
                     it.keepScreenOn = settings.keepScreenOn
+                    it.wholeLines = settings.wholeLines
+                    it.hasGrid = settings.grid
                     // Reading them here is what makes this run again when they change
                     drawing.strokes
                     drawing.background

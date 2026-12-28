@@ -1,7 +1,10 @@
 package draw.app
 
+import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.net.Uri
 import android.os.Looper
 import android.view.inspector.WindowInspector
 import androidx.compose.ui.test.assertIsEnabled
@@ -26,6 +29,7 @@ import draw.app.data.Stroke
 import draw.app.data.readPage
 import draw.app.data.writePage
 import draw.app.ui.CanvasView
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Duration
 import org.junit.Assert.assertEquals
@@ -275,6 +279,80 @@ class ScreenTest {
         assertEquals(100f, drawing.place.x, 1f)
     }
 
+    private val thirdDown = MotionEvent.ACTION_POINTER_DOWN or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+    private val thirdUp = MotionEvent.ACTION_POINTER_UP or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
+
+    @Test
+    fun `three fingers redo also when they are slow and uneven`() {
+        opened()
+        drag(Spot(100f, 100f), Spot(300f, 300f))
+        drag(Spot(100f, 300f), Spot(300f, 100f))
+        rule.runOnUiThread { drawing.undo() }
+        val a = Spot(200f, 500f)
+        val b = Spot(350f, 450f)
+        val c = Spot(500f, 480f)
+        val moved = Spot(520f, 490f)
+        // One after the other, and one of them slides a little
+        rule.runOnUiThread {
+            val start = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, start, 0, a)
+            touch(secondDown, start, 140, a, b)
+            touch(thirdDown, start, 280, a, b, c)
+            touch(MotionEvent.ACTION_MOVE, start, 400, a, b, moved)
+            touch(thirdUp, start, 520, a, b, moved)
+            touch(secondUp, start, 560, a, b)
+            touch(MotionEvent.ACTION_UP, start, 600, a)
+        }
+        rule.waitForIdle()
+        assertEquals(2, drawing.strokes.size)
+        assertEquals(Place(), drawing.place)
+
+        // The second one is up before the third comes: that is not a tap with two
+        rule.runOnUiThread {
+            drawing.undo()
+            val start = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, start, 0, a)
+            touch(secondDown, start, 40, a, b)
+            touch(secondUp, start, 110, a, b)
+            touch(secondDown, start, 130, a, c)
+            touch(secondUp, start, 220, a, c)
+            touch(MotionEvent.ACTION_UP, start, 240, a)
+        }
+        rule.waitForIdle()
+        assertEquals(2, drawing.strokes.size)
+    }
+
+    @Test
+    fun `the message about undo has a button to redo`() {
+        opened()
+        drag(Spot(100f, 100f), Spot(300f, 300f))
+        tap(2)
+        rule.waitForIdle()
+        assertTrue(drawing.isEmpty)
+        screenshot("undone")
+        rule.onNodeWithText("Redo").performClick()
+        rule.waitForIdle()
+        assertEquals(1, drawing.strokes.size)
+    }
+
+    @Test
+    fun `two changes while the picture is made are both seen`() {
+        opened()
+        val lines = List(4) { Stroke(Kind.Line, -1, 8f, floatArrayOf(100f, 200f + 100 * it, 600f, 200f + 100 * it)) }
+        rule.runOnUiThread { lines.forEach(drawing::add) }
+        settle()
+        rule.runOnUiThread {
+            drawing.remove(setOf(lines[1]))
+            // This starts making the picture, and it can only end when this thread is free again
+            canvas().draw(Canvas(Bitmap.createBitmap(canvas().width, canvas().height, Bitmap.Config.ARGB_8888)))
+            drawing.undo()
+            drawing.remove(setOf(lines[2]))
+        }
+        settle()
+        assertEquals(android.graphics.Color.WHITE, colorAt(300, 300))
+        assertEquals(android.graphics.Color.BLACK, colorAt(300, 400))
+    }
+
     // A line with a rest of the finger before it ends
     private fun dragAndHold(rest: Long, vararg points: Spot, end: Spot) {
         val start = SystemClock.uptimeMillis()
@@ -401,8 +479,10 @@ class ScreenTest {
         drag(Spot(100f, 300f), Spot(300f, 300f))
         rule.runOnUiThread { drawing.add(Stroke(Kind.Eraser, 0, 200f, floatArrayOf(100f, 300f, 300f, 300f))) }
         rule.waitForIdle()
-        for (entry in listOf("Save to photos", "Save as SVG")) {
+        for (entry in listOf("Picture", "SVG", "Drawing")) {
             label("Menu").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Save").performClick()
             rule.waitForIdle()
             rule.onNodeWithText(entry).performClick()
             waitFor { rule.onAllNodesWithText("There is nothing to save").fetchSemanticsNodes().isNotEmpty() }
@@ -412,6 +492,127 @@ class ScreenTest {
             rule.runOnUiThread { drawing.undo() }
             waitFor { rule.onAllNodesWithText("There is nothing to save").fetchSemanticsNodes().isEmpty() }
         }
+    }
+
+    @Test
+    fun `save asks what, and android asks where`() {
+        opened()
+        drag(Spot(100f, 300f), Spot(300f, 350f))
+        rule.waitForIdle()
+        for ((entry, ending) in listOf("SVG" to ".svg", "Drawing" to ".draw")) {
+            label("Menu").performClick()
+            rule.waitForIdle()
+            rule.onNodeWithText("Save").performClick()
+            rule.waitForIdle()
+            if (entry == "SVG") screenshot("save")
+            rule.onNodeWithText(entry).performClick()
+            lateinit var asked: Intent
+            waitFor {
+                val next = shadowOf(rule.activity).nextStartedActivityForResult
+                if (next != null) asked = next.intent
+                next != null
+            }
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, asked.action)
+            assertTrue(asked.getStringExtra(Intent.EXTRA_TITLE)!!.endsWith(ending))
+            rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked, Activity.RESULT_CANCELED, null) }
+        }
+    }
+
+    private fun openFile(bytes: ByteArray) {
+        label("Menu").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("Open drawing").performClick()
+        rule.waitForIdle()
+        val asked = shadowOf(rule.activity).nextStartedActivityForResult.intent
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, asked.action)
+        val file = Uri.parse("content://draw.test/file")
+        shadowOf(app.contentResolver).registerInputStream(file, bytes.inputStream())
+        rule.runOnUiThread { shadowOf(rule.activity).receiveResult(asked, Activity.RESULT_OK, Intent().setData(file)) }
+    }
+
+    @Test
+    fun `a saved drawing can be opened`() {
+        opened()
+        drag(Spot(100f, 300f), Spot(300f, 350f))
+        rule.waitForIdle()
+        openFile("not a drawing at all".toByteArray())
+        waitFor { rule.onAllNodesWithText("This file could not be opened", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(1, drawing.strokes.size)
+
+        val strokes = List(2) { Stroke(Kind.FilledCircle, -1, 8f, floatArrayOf(5000f, 5000f, 5100f, 5100f)) }
+        openFile(ByteArrayOutputStream().also { writePage(it, Page(strokes, android.graphics.Color.BLUE, Place())) }.toByteArray())
+        waitFor { drawing.strokes.size == 2 }
+        assertEquals(android.graphics.Color.BLUE, drawing.background)
+        assertEquals(1, drawing.last!!.strokes.size)
+        // All of it is on the screen
+        assertEquals(android.graphics.Color.WHITE, colorAt(canvas().width / 2, canvas().height / 2))
+        rule.onNodeWithText("Undo").performClick()
+        rule.waitForIdle()
+        assertEquals(1, drawing.strokes.size)
+        assertEquals(android.graphics.Color.BLACK, drawing.background)
+    }
+
+    @Test
+    fun `the eraser can take whole lines`() {
+        opened()
+        drag(Spot(100f, 300f), Spot(300f, 300f), Spot(600f, 300f))
+        drag(Spot(100f, 500f), Spot(300f, 500f), Spot(600f, 500f))
+        drag(Spot(100f, 700f), Spot(300f, 700f), Spot(600f, 700f))
+        settle()
+        label("Eraser").performClick()
+        rule.waitForIdle()
+        label("Eraser").performClick()
+        rule.waitForIdle()
+        screenshot("eraser")
+        rule.onNodeWithText("Erase whole lines").performClick()
+        rule.waitForIdle()
+        assertTrue(app.settings.wholeLines)
+
+        // So quick that no point is on the lines
+        drag(Spot(200f, 200f), Spot(200f, 600f))
+        assertEquals(1, drawing.strokes.size)
+        settle()
+        assertEquals(android.graphics.Color.BLACK, colorAt(500, 300))
+        assertEquals(android.graphics.Color.WHITE, colorAt(500, 700))
+        rule.runOnUiThread { drawing.undo() }
+        settle()
+        assertEquals(3, drawing.strokes.size)
+        assertEquals(android.graphics.Color.WHITE, colorAt(500, 300))
+
+        // A tap takes one, and a tap beside it does nothing
+        drag(Spot(400f, 500f))
+        assertEquals(2, drawing.strokes.size)
+        drag(Spot(400f, 600f))
+        assertEquals(2, drawing.strokes.size)
+
+        // Two fingers that zoom take nothing
+        rule.runOnUiThread {
+            val start = SystemClock.uptimeMillis()
+            touch(MotionEvent.ACTION_DOWN, start, 0, Spot(300f, 680f))
+            touch(MotionEvent.ACTION_MOVE, start, 50, Spot(300f, 720f))
+            touch(secondDown, start, 100, Spot(300f, 720f), Spot(500f, 900f))
+            touch(secondUp, start, 400, Spot(300f, 720f), Spot(500f, 900f))
+            touch(MotionEvent.ACTION_UP, start, 420, Spot(300f, 720f))
+        }
+        assertEquals(2, drawing.strokes.size)
+    }
+
+    @Test
+    fun `the grid is on the screen and moves with the drawing`() {
+        opened()
+        val black = android.graphics.Color.BLACK
+        assertEquals(black, colorAt(64, 100))
+        rule.runOnUiThread { app.settings.grid = true }
+        rule.waitForIdle()
+        // Every 32 dp
+        assertTrue(colorAt(64, 100) != black)
+        assertTrue(colorAt(100, 128) != black)
+        assertEquals(black, colorAt(100, 100))
+        rule.runOnUiThread { drawing.place = Place(1f, 10f, 0f) }
+        assertEquals(black, colorAt(64, 100))
+        assertTrue(colorAt(74, 100) != black)
+        drag(Spot(100f, 300f), Spot(300f, 350f), Spot(600f, 300f))
+        screenshot("grid")
     }
 
     @Test

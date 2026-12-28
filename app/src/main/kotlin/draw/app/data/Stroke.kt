@@ -14,10 +14,18 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+// Lines snap when they are less than three degrees off: this is the tangent
+private const val SNAP = 0.0524f
+
 // The file with the drawing keeps the place in this list: add new ones only at the end
-enum class Kind { Pen, Eraser, Line, Arrow, Rectangle, Circle }
+enum class Kind { Pen, Eraser, Line, Arrow, Rectangle, Circle, FilledRectangle, FilledCircle }
 
 val Kind.isShape get() = this != Kind.Pen && this != Kind.Eraser
+val Kind.isRectangle get() = this == Kind.Rectangle || this == Kind.FilledRectangle
+val Kind.isCircle get() = this == Kind.Circle || this == Kind.FilledCircle
+
+// They have the line around them too, so they are as large as the ones that are not filled
+val Kind.isFilled get() = this == Kind.FilledRectangle || this == Kind.FilledCircle
 
 // One line or shape. It never changes, so other threads may read it.
 // points: x and y in turn. A shape has two of them, where the finger came down and where it left.
@@ -52,7 +60,7 @@ class LiveStroke(val kind: Kind, val color: Int, val width: Float, x: Float, y: 
         if (kind.isShape) {
             values[2] = x
             values[3] = y
-            if (kind == Kind.Rectangle || kind == Kind.Circle) evenSides()
+            if (kind.isRectangle || kind.isCircle) evenSides() else snap()
             size = 4
             return
         }
@@ -90,6 +98,23 @@ class LiveStroke(val kind: Kind, val color: Int, val width: Float, x: Float, y: 
             if (hypot(x - across * part, y - down * part) > length * 0.08f) return null
         }
         return LiveStroke(Kind.Line, color, width, values[0], values[1]).also { it.add(endX, endY) }
+    }
+
+    // Almost level, upright or halfway between becomes exactly that
+    private fun snap() {
+        val across = values[2] - values[0]
+        val down = values[3] - values[1]
+        val wide = abs(across)
+        val high = abs(down)
+        if (high <= wide * SNAP) {
+            values[3] = values[1]
+        } else if (wide <= high * SNAP) {
+            values[2] = values[0]
+        } else if (abs(wide - high) <= (wide + high) * SNAP) {
+            val both = (wide + high) / 2
+            values[2] = values[0] + if (across < 0) -both else both
+            values[3] = values[1] + if (down < 0) -both else both
+        }
     }
 
     // Almost a square or a circle becomes one: by hand nobody hits it exactly
@@ -134,8 +159,8 @@ fun arrowHead(points: FloatArray, width: Float): FloatArray {
 private fun shapePath(kind: Kind, width: Float, points: FloatArray) = Path().apply {
     val (x, y, endX, endY) = points
     when (kind) {
-        Kind.Rectangle -> addRect(min(x, endX), min(y, endY), max(x, endX), max(y, endY), Path.Direction.CW)
-        Kind.Circle -> addOval(min(x, endX), min(y, endY), max(x, endX), max(y, endY), Path.Direction.CW)
+        Kind.Rectangle, Kind.FilledRectangle -> addRect(min(x, endX), min(y, endY), max(x, endX), max(y, endY), Path.Direction.CW)
+        Kind.Circle, Kind.FilledCircle -> addOval(min(x, endX), min(y, endY), max(x, endX), max(y, endY), Path.Direction.CW)
         else -> {
             moveTo(x, y)
             lineTo(endX, endY)
@@ -152,7 +177,6 @@ private fun shapePath(kind: Kind, width: Float, points: FloatArray) = Path().app
 // Each thread needs its own
 class Brush {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -164,6 +188,7 @@ class Brush {
 
     // The eraser takes away what is there, so the canvas must not have the background on it yet
     fun draw(canvas: Canvas, path: Path, kind: Kind, color: Int, width: Float) {
+        paint.style = if (kind.isFilled) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
         paint.color = color
         paint.strokeWidth = max(width, if (kind != Kind.Eraser) thinnest else if (widensEraser) thinnest * 2 else 0f)
         paint.blendMode = if (kind == Kind.Eraser) BlendMode.CLEAR else null

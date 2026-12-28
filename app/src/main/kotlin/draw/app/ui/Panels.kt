@@ -60,11 +60,11 @@ private val colors = listOf(
 fun readableOn(background: Int) = if (Color(background).luminance() < 0.4f) Colors.WHITE else Colors.BLACK
 
 @Composable
-fun ThicknessPanel(settings: Settings, isEraser: Boolean) {
+fun ThicknessPanel(settings: Settings, isEraser: Boolean) = Column(Modifier.page()) {
     val largest = if (isEraser) ERASER_LARGEST else PEN_LARGEST
     val width = if (isEraser) settings.eraserWidth else settings.penWidth
     val strong = MaterialTheme.colorScheme.onSurface
-    Row(Modifier.page().padding(horizontal = SidePadding, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.padding(horizontal = SidePadding, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         // As large as it will be
         Canvas(Modifier.size(if (isEraser) 80.dp else 48.dp)) {
             val radius = width.dp.toPx() / 2
@@ -83,6 +83,7 @@ fun ThicknessPanel(settings: Settings, isEraser: Boolean) {
         )
         Text(width.roundToInt().toString(), Modifier.widthIn(min = 28.dp), strong, textAlign = TextAlign.End, style = MaterialTheme.typography.bodyLarge)
     }
+    if (isEraser) Setting(R.string.whole_lines, R.string.whole_lines_note, settings.wholeLines) { settings.wholeLines = it }
 }
 
 @Composable

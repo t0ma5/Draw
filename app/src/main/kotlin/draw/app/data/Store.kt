@@ -12,6 +12,7 @@ import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -135,6 +136,9 @@ class Store(private val file: File, private val drawing: Drawing, private val sc
 private const val MARK = 0x44524157
 private const val VERSION = 2
 
+// Nobody gets there by moving the canvas. Larger numbers can only come from a broken file, and sums of them would be endless.
+private const val FARTHEST = 1e12f
+
 // last: the number of the file with the last drawing, 0 = there is none
 fun writePage(stream: OutputStream, page: Page, last: Int = 0) {
     val out = DataOutputStream(stream)
@@ -183,4 +187,4 @@ fun readPage(stream: InputStream, size: Long, onLast: (Int) -> Unit = {}): Page 
     return Page(strokes, background, place)
 }
 
-private fun DataInputStream.number() = readFloat().also { if (!it.isFinite()) throw IOException("Broken number") }
+private fun DataInputStream.number() = readFloat().also { if (!(abs(it) <= FARTHEST)) throw IOException("Broken number") }

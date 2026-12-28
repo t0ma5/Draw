@@ -4,6 +4,7 @@ import android.graphics.Color
 import androidx.test.core.app.ApplicationProvider
 import draw.app.data.Drawing
 import draw.app.data.Kind
+import draw.app.data.LinePicker
 import draw.app.data.LiveStroke
 import draw.app.data.Page
 import draw.app.data.Place
@@ -135,6 +136,139 @@ class DataTest {
             if (at % 10 == 9) line(50f, 0f, 50f, y, kind = Kind.Eraser) else line(0f, y, 100f + at, y)
         }
         assertEquals(10, parsed(svg(strokes, null)!!).getElementsByTagName("mask").length)
+    }
+
+    @Test
+    fun `lines snap when they are almost level, upright or halfway`() {
+        fun end(kind: Kind, x: Float, y: Float) =
+            LiveStroke(kind, Color.WHITE, 8f, 100f, 100f).also { it.add(100 + x, 100 + y) }.finished()!!.points.drop(2).map { it - 100 }
+        assertEquals(listOf(300f, 0f), end(Kind.Line, 300f, 10f))
+        assertEquals(listOf(0f, -300f), end(Kind.Arrow, -10f, -300f))
+        assertEquals(listOf(-300f, 300f), end(Kind.Line, -310f, 290f))
+        // Five degrees off is meant
+        assertEquals(listOf(300f, 27f), end(Kind.Line, 300f, 27f))
+        assertEquals(listOf(300f, 250f), end(Kind.Arrow, 300f, 250f))
+    }
+
+    private fun touched(strokes: List<Stroke>, x: Float, y: Float) =
+        LinePicker(strokes).also { it.touch(x, y, 10f) }.gone.map { strokes.indexOf(it) }.sorted()
+
+    @Test
+    fun `a whole line is found where it can be seen`() {
+        val strokes = listOf(
+            line(0f, 0f, 100f, 0f, 200f, 0f),
+            line(0f, 100f, 200f, 200f, kind = Kind.Rectangle),
+            line(0f, 300f, 200f, 400f, kind = Kind.Circle),
+            line(0f, 500f, 200f, 500f, kind = Kind.Arrow),
+            line(300f, 300f),
+        )
+        assertEquals(listOf(0), touched(strokes, 100f, 14f))
+        assertEquals(emptyList<Int>(), touched(strokes, 100f, 17f))
+        // On the line around a shape and not inside of it
+        assertEquals(listOf(1), touched(strokes, 200f, 150f))
+        assertEquals(emptyList<Int>(), touched(strokes, 100f, 150f))
+        assertEquals(listOf(2), touched(strokes, 100f, 300f))
+        assertEquals(emptyList<Int>(), touched(strokes, 100f, 350f))
+        assertEquals(emptyList<Int>(), touched(strokes, 3f, 303f))
+        // The head of the arrow, and a dot
+        assertEquals(listOf(3), touched(strokes, 165f, 520f))
+        assertEquals(listOf(4), touched(strokes, 310f, 300f))
+    }
+
+    @Test
+    fun `a whole line is not found where it is erased or covered`() {
+        val strokes = listOf(
+            line(0f, 0f, 100f, 0f, 200f, 0f, 300f, 0f, 400f, 0f),
+            line(100f, -50f, 100f, 50f, kind = Kind.Eraser, width = 60f),
+            line(250f, -50f, 350f, 50f, kind = Kind.FilledRectangle),
+            line(300f, -80f, 300f, 80f),
+        )
+        assertEquals(emptyList<Int>(), touched(strokes, 100f, 0f))
+        assertEquals(listOf(0), touched(strokes, 200f, 0f))
+        // Inside a filled shape the shape goes, and what is on it, but not what is under it
+        assertEquals(listOf(2), touched(strokes, 325f, 0f))
+        assertEquals(listOf(2, 3), touched(strokes, 300f, 0f))
+        val picker = LinePicker(strokes)
+        repeat(3) { picker.touch(325f, 0f, 10f) }
+        assertEquals(1, picker.gone.size)
+    }
+
+    @Test
+    fun `a circle much larger than the screen is found on its line`() {
+        val circle = listOf(line(-2000f, -2000f, 2000f, 2000f, kind = Kind.Circle, width = 0.4f))
+        // Between two corners of the 48 pieces, and as far inside as they would be
+        val angle = Math.PI / 48
+        fun at(radius: Double) = LinePicker(circle).touch((radius * Math.cos(angle)).toFloat(), (radius * Math.sin(angle)).toFloat(), 1.2f)
+        assertTrue(at(2000.0))
+        assertTrue(at(2001.0))
+        assertFalse(at(2002.0))
+    }
+
+    @Test
+    fun `a file with numbers no finger makes is refused`() {
+        val far = line(-3e38f, 0f, 3e38f, 0f)
+        val bytes = ByteArrayOutputStream().also { writePage(it, Page(listOf(far), Color.BLACK, Place())) }.toByteArray()
+        assertThrows(IOException::class.java) { readPage(ByteArrayInputStream(bytes), bytes.size.toLong()) }
+        // And one that got in some other way doesn't break the place
+        val drawing = drawing()
+        drawing.add(far)
+        drawing.showAll(1000, 1000, 4f)
+        assertEquals(Place(), drawing.place)
+    }
+
+    @Test
+    fun `whole lines go and come back in one step`() {
+        val drawing = drawing()
+        val lines = List(3) { line(0f, it * 10f, 10f, it * 10f) }
+        lines.forEach(drawing::add)
+        drawing.remove(setOf(lines[0], lines[1]))
+        assertEquals(listOf(lines[2]), drawing.strokes)
+        drawing.undo()
+        assertEquals(lines, drawing.strokes)
+        drawing.redo()
+        assertEquals(listOf(lines[2]), drawing.strokes)
+        repeat(4) { drawing.undo() }
+        assertTrue(drawing.isEmpty)
+        assertFalse(drawing.canUndo)
+        // Nothing of it is there any more
+        drawing.remove(setOf(lines[0]))
+        assertFalse(drawing.canUndo)
+    }
+
+    @Test
+    fun `filled shapes are filled in pictures, svg and files`() {
+        val strokes = listOf(
+            line(0f, 0f, 200f, 200f, kind = Kind.FilledRectangle, color = Color.RED),
+            line(300f, 0f, 500f, 200f, kind = Kind.FilledCircle, color = Color.BLUE),
+        )
+        val picture = picture(strokes, null)!!
+        val middle = picture.height / 2
+        assertEquals(Color.RED, picture.getPixel(picture.width / 4, middle))
+        assertEquals(Color.BLUE, picture.getPixel(picture.width * 3 / 4, middle))
+        assertEquals(0, picture.getPixel(picture.width / 2, middle))
+
+        val root = parsed(svg(strokes, null)!!)
+        assertEquals("#FF0000", root.getElementsByTagName("path").item(0).attributes.getNamedItem("fill").nodeValue)
+        assertEquals("#0000FF", root.getElementsByTagName("ellipse").item(0).attributes.getNamedItem("fill").nodeValue)
+
+        val bytes = ByteArrayOutputStream().also { writePage(it, Page(strokes, Color.BLACK, Place())) }.toByteArray()
+        assertEquals(listOf(Kind.FilledRectangle, Kind.FilledCircle), readPage(ByteArrayInputStream(bytes), bytes.size.toLong()).strokes.map { it.kind })
+    }
+
+    @Test
+    fun `an opened drawing makes the one on the canvas the last one`() {
+        val drawing = drawing()
+        val first = line(0f, 0f, 10f, 10f)
+        val opened = line(5f, 5f, 20f, 20f)
+        drawing.add(first)
+        drawing.startNew(next = Page(listOf(opened), Color.BLUE, Place(2f, 3f, 4f)))
+        assertEquals(listOf(opened), drawing.strokes)
+        assertEquals(Color.BLUE, drawing.background)
+        assertEquals(listOf(first), drawing.last!!.strokes)
+        drawing.undo()
+        assertEquals(listOf(first), drawing.strokes)
+        assertEquals(Color.BLACK, drawing.background)
+        assertNull(drawing.last)
     }
 
     @Test

@@ -11,13 +11,20 @@
     <!-- Menu -->
     <string name="new_drawing">New drawing</string>
     <string name="bring_back">Bring back last drawing</string>
-    <string name="save_to_photos">Save to photos</string>
-    <string name="save_svg">Save as SVG</string>
+    <string name="save">Save</string>
+    <string name="open_drawing">Open drawing</string>
     <string name="show_all">Show all</string>
     <string name="background_color">Background color</string>
     <string name="full_screen">Full screen</string>
     <string name="show_bars">Show the bars</string>
     <string name="settings">Settings</string>
+
+    <!-- Save. The third one is "Drawing". -->
+    <string name="save_picture">Picture</string>
+    <string name="save_picture_note">A PNG in your photos</string>
+    <string name="save_svg">SVG</string>
+    <string name="save_svg_note">Stays sharp at any size, for browsers and drawing programs</string>
+    <string name="save_drawing_note">Can be opened here again, also on another phone</string>
 
     <!-- Tools -->
     <string name="pen">Pen</string>
@@ -27,6 +34,10 @@
     <string name="arrow">Arrow</string>
     <string name="rectangle">Rectangle</string>
     <string name="circle">Circle</string>
+    <string name="filled_rectangle">Filled rectangle</string>
+    <string name="filled_circle">Filled circle</string>
+    <string name="whole_lines">Erase whole lines</string>
+    <string name="whole_lines_note">Touch a line and all of it goes</string>
     <string name="thickness">Thickness</string>
     <string name="color">Color</string>
 
@@ -49,15 +60,18 @@
     <!-- Messages -->
     <string name="new_drawing_started">New drawing started</string>
     <string name="brought_back">Last drawing brought back</string>
-    <string name="undone">Undone. Tap with three fingers to redo.</string>
+    <string name="undone">Undone</string>
     <string name="redone">Redone</string>
-    <string name="full_screen_note">Tap with two fingers to undo. The corner brings the bars back.</string>
+    <string name="full_screen_note">Tap with two fingers to undo, with three to redo. The corner brings the bars back.</string>
     <string name="saving">Saving</string>
     <string name="saved">Saved to photos</string>
     <string name="saved_svg">Saved as SVG</string>
+    <string name="saved_drawing">Drawing saved</string>
+    <string name="drawing_opened">Drawing opened</string>
+    <string name="not_opened">This file could not be opened. Only drawings saved with this app can be.</string>
     <string name="nothing_to_save">There is nothing to save</string>
     <string name="nothing_to_share">There is nothing to share</string>
-    <string name="save_failed">The picture could not be saved. Your drawing is still here.</string>
+    <string name="save_failed">It could not be saved. Your drawing is still here.</string>
     <string name="share_failed">The picture could not be shared. Your drawing is still here.</string>
     <string name="keep_failed">Your latest changes could not be kept. Is the storage full?</string>
     <string name="open_failed">The last drawing could not be opened</string>
@@ -68,10 +82,12 @@
     <string name="light_theme">Light theme</string>
     <string name="light_theme_note">Only the bars and menus, not the drawing</string>
     <string name="drawing">Drawing</string>
+    <string name="grid">Grid</string>
+    <string name="grid_note">Squares that help you draw. They are never in a picture.</string>
     <string name="keep_screen_on">Keep screen on</string>
     <string name="keep_screen_on_note">While you draw</string>
     <string name="without_background">Save without background</string>
-    <string name="without_background_note">Also when sharing. White lines can\'t be seen on a white page.</string>
+    <string name="without_background_note">For pictures and SVG, also when sharing. White lines can\'t be seen on a white page.</string>
     <string name="about">About</string>
     <string name="updates">Check for updates</string>
     <string name="updates_note">Running version %s. Tap to see the latest release.</string>

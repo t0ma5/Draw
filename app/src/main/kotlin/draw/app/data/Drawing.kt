@@ -36,6 +36,7 @@ private class Pages(val now: Page, val last: Page?)
 
 private sealed interface Step {
     class Add(val stroke: Stroke) : Step
+    class Remove(val before: List<Stroke>, val after: List<Stroke>) : Step
     class Switch(val before: Pages, val after: Pages) : Step
     class Background(val before: Int, val after: Int) : Step
 }
@@ -83,10 +84,19 @@ class Drawing {
         did(Step.Add(stroke))
     }
 
-    // The background stays. isBlank: all of it was erased, so it isn't worth the place of the last drawing
-    fun startNew(isBlank: Boolean = false) {
+    // Whole lines, all of them in one step
+    fun remove(gone: Set<Stroke>) {
+        val after = strokes.filter { it !in gone }
+        if (after.size == strokes.size) return
+        val step = Step.Remove(strokes, after)
+        strokes = after
+        did(step)
+    }
+
+    // next: from a file, or an empty one with the same background. isBlank: all of it was erased, so it isn't worth the place of the last drawing
+    fun startNew(isBlank: Boolean = false, next: Page = Page(emptyList(), background, Place())) {
         val now = page()
-        switchTo(Pages(Page(emptyList(), background, Place()), if (isBlank || now.isEmpty) last else now))
+        switchTo(Pages(next, if (isBlank || now.isEmpty) last else now))
     }
 
     // They change places, so the one that was on the canvas isn't lost either
@@ -128,6 +138,7 @@ class Drawing {
         val step = done.removeLastOrNull() ?: return
         when (step) {
             is Step.Add -> strokes = strokes.subList(0, strokes.size - 1).toList()
+            is Step.Remove -> strokes = step.before
             is Step.Switch -> show(step.before)
             is Step.Background -> background = step.before
         }
@@ -139,6 +150,7 @@ class Drawing {
         val step = undone.removeLastOrNull() ?: return
         when (step) {
             is Step.Add -> strokes = strokes + step.stroke
+            is Step.Remove -> strokes = step.after
             is Step.Switch -> show(step.after)
             is Step.Background -> background = step.after
         }
@@ -152,6 +164,7 @@ class Drawing {
         if (width == 0 || height == 0) return
         val fits = min(width * 0.88f / area.width(), height * 0.88f / area.height())
         val scale = min(fits, max(1f, fineWidth / (thinnest(strokes) ?: fineWidth)))
+        if (!scale.isFinite() || scale <= 0f) return
         place = Place(scale, width / 2f - area.centerX() * scale, height / 2f - area.centerY() * scale)
     }
 

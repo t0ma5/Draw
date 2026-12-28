@@ -74,6 +74,7 @@ private fun SettingsPage(settings: Settings, messages: Messages, onClose: () -> 
                 Group(R.string.look)
                 Setting(R.string.light_theme, R.string.light_theme_note, settings.light) { settings.light = it }
                 Group(R.string.drawing)
+                Setting(R.string.grid, R.string.grid_note, settings.grid) { settings.grid = it }
                 Setting(R.string.keep_screen_on, R.string.keep_screen_on_note, settings.keepScreenOn) { settings.keepScreenOn = it }
                 Setting(R.string.without_background, R.string.without_background_note, settings.withoutBackground) { settings.withoutBackground = it }
                 Group(R.string.about)

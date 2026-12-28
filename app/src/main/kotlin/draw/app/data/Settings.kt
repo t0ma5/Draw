@@ -18,6 +18,12 @@ class Settings(context: Context) {
     var keepScreenOn by Saved(store, "keepScreenOn", false)
     var withoutBackground by Saved(store, "withoutBackground", false)
 
+    // Squares on the screen, never in a picture
+    var grid by Saved(store, "grid", false)
+
+    // The eraser takes whole lines, not only what is under it
+    var wholeLines by Saved(store, "wholeLines", false)
+
     var color by Saved(store, "color", Color.WHITE)
     var ownColor by Saved(store, "ownColor", 0xFF4DB6AC.toInt())
 

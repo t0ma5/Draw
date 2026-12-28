@@ -41,18 +41,19 @@ class Messages(private val scope: CoroutineScope, val host: SnackbarHostState, p
         job?.cancel()
     }
 
-    fun show(text: String, undo: (() -> Unit)? = null) {
+    // label: what the button says. Without an action there is none.
+    fun show(text: String, label: String = undoLabel, action: (() -> Unit)? = null) {
         job?.cancel()
         job = scope.launch {
-            if (undo == null) {
+            if (action == null) {
                 host.showSnackbar(text)
                 return@launch
             }
             // Android gives more time to those who asked for it in its settings
             val time = accessibility?.calculateRecommendedTimeoutMillis(UNDO_TIME, containsText = true, containsControls = true) ?: UNDO_TIME
-            val result = withTimeoutOrNull(time) { host.showSnackbar(text, undoLabel, duration = SnackbarDuration.Indefinite) }
+            val result = withTimeoutOrNull(time) { host.showSnackbar(text, label, duration = SnackbarDuration.Indefinite) }
             if (result == SnackbarResult.ActionPerformed) {
-                undo()
+                action()
             }
         }
     }
