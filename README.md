@@ -14,7 +14,7 @@ Drawing app for Android 11+ without the fuss: white lines on a black canvas with
 - **Erase**: only what is under your finger, or whole lines with one touch. Tap the eraser twice to choose.
 - **Canvas without edges**: one finger draws, two fingers move in any direction and zoom from 0.5% to 2000%. "Show all" brings the whole drawing back into view. Full screen hides all bars, and the button in the corner or Back brings them back. A grid can help you draw. It is in the settings, and never in a saved picture.
 - **Colors**: ten, and one of your own, for the lines and for the background. The eraser takes lines away and doesn't paint over them, so the background can change at any time.
-- **Nothing gets lost**: the drawing is kept after every line, and the app opens where you left it. Undo and redo have no limit. Use the buttons, or tap with two fingers to undo and with three to redo. Lines can be undone even after the app was closed.
+- **Nothing gets lost**: the drawing is kept after every line, and the app opens where you left it. Undo and redo have no limit. Use the buttons, or tap with two fingers to undo. The message that follows has a button to redo. Lines can be undone even after the app was closed.
 - **Save and share**: "Save" asks which one you want.
   - A picture: a PNG cut to what you drew, up to 4096 pixels, with or without the background. It goes to `Pictures/Draw`.
   - An SVG, which stays sharp at any size and suits very wide drawings. You choose where it goes.

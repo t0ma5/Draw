@@ -35,10 +35,6 @@ private const val SECOND_FINGER_TIME = 250L
 // Longer is not a tap any more
 private const val TAP_TIME = 300L
 
-// Three fingers are never as quick and as even as two. A wrong one does little harm here: it only brings something back.
-private const val THREE_TAP_TIME = 700L
-private const val THREE_TOGETHER_TIME = 400L
-
 // The fingers of a tap come down together. Dots drawn quickly with two fingers don't.
 private const val TOGETHER_TIME = 120L
 
@@ -67,8 +63,8 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
     var onTouch: () -> Unit = {}
     var onDrawn: () -> Unit = {}
 
-    // A short tap with two or three fingers
-    var onTap: (Int) -> Unit = {}
+    // A short tap with two fingers
+    var onTap: () -> Unit = {}
 
     // The finished strokes as a see-through picture. Only what changed since is drawn again for each frame.
     private class Kept(val bitmap: Bitmap, val place: Place, val strokes: List<Stroke>) {
@@ -215,14 +211,12 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
     private var isPulled = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
-    // To tell a tap with several fingers from moving: where each one came down, by its number
+    // To tell a tap with two fingers from moving: where each one came down, by its number
     private val downs = SparseArray<PointF>()
     private var isTap = false
-    private var farthest = 0f
 
     // All that came down since the first one, also when another was up again by then
     private var tapFingers = 0
-    private var lastDown = 0L
     private var placeBefore = Place()
 
     // Where the finger rests, to make the line straight
@@ -255,29 +249,21 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
                 downs.clear()
                 downs.put(event.getPointerId(0), PointF(event.x, event.y))
                 isTap = drawing.ready
-                farthest = 0f
                 tapFingers = 1
-                lastDown = 0
                 placeBefore = drawing.place
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val at = event.actionIndex
                 downs.put(event.getPointerId(at), PointF(event.getX(at), event.getY(at)))
                 tapFingers++
-                lastDown = event.eventTime - event.downTime
+                if (event.eventTime - event.downTime > TOGETHER_TIME) isTap = false
             }
         }
-        if (event.flags and MotionEvent.FLAG_CANCELED != 0) isTap = false
+        if (event.eventTime - event.downTime > TAP_TIME || event.flags and MotionEvent.FLAG_CANCELED != 0) isTap = false
         for (at in 0 until event.pointerCount) {
             val down = downs.get(event.getPointerId(at)) ?: continue
-            farthest = max(farthest, hypot(event.getX(at) - down.x, event.getY(at) - down.y))
+            if (hypot(event.getX(at) - down.x, event.getY(at) - down.y) > slop) isTap = false
         }
-    }
-
-    private fun wasTap(time: Long) = isTap && when (tapFingers) {
-        2 -> time <= TAP_TIME && lastDown <= TOGETHER_TIME && farthest <= slop
-        3 -> time <= THREE_TAP_TIME && lastDown <= THREE_TOGETHER_TIME && farthest <= slop * 2
-        else -> false
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -319,10 +305,10 @@ class CanvasView(context: Context, private val drawing: Drawing, private val sco
             MotionEvent.ACTION_UP -> {
                 if (doing == Doing.Drawing) {
                     finish(event)
-                } else if (wasTap(event.eventTime - event.downTime)) {
+                } else if (isTap && tapFingers == 2) {
                     // Fingers are never quite still
                     drawing.place = placeBefore
-                    onTap(tapFingers)
+                    onTap()
                 }
                 doing = Doing.Nothing
             }

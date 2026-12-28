@@ -257,7 +257,7 @@ class ScreenTest {
     }
 
     @Test
-    fun `a tap with two fingers undoes and with three redoes`() {
+    fun `a tap with two fingers undoes`() {
         opened()
         drag(Spot(100f, 100f), Spot(300f, 300f))
         drag(Spot(100f, 300f), Spot(300f, 100f))
@@ -266,6 +266,8 @@ class ScreenTest {
         rule.waitForIdle()
         assertEquals(1, drawing.strokes.size)
         assertEquals(Place(), drawing.place)
+        rule.runOnUiThread { drawing.redo() }
+        // More fingers do nothing
         tap(3)
         rule.waitForIdle()
         assertEquals(2, drawing.strokes.size)
@@ -277,49 +279,6 @@ class ScreenTest {
         rule.waitForIdle()
         assertEquals(2, drawing.strokes.size)
         assertEquals(100f, drawing.place.x, 1f)
-    }
-
-    private val thirdDown = MotionEvent.ACTION_POINTER_DOWN or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-    private val thirdUp = MotionEvent.ACTION_POINTER_UP or (2 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT)
-
-    @Test
-    fun `three fingers redo also when they are slow and uneven`() {
-        opened()
-        drag(Spot(100f, 100f), Spot(300f, 300f))
-        drag(Spot(100f, 300f), Spot(300f, 100f))
-        rule.runOnUiThread { drawing.undo() }
-        val a = Spot(200f, 500f)
-        val b = Spot(350f, 450f)
-        val c = Spot(500f, 480f)
-        val moved = Spot(520f, 490f)
-        // One after the other, and one of them slides a little
-        rule.runOnUiThread {
-            val start = SystemClock.uptimeMillis()
-            touch(MotionEvent.ACTION_DOWN, start, 0, a)
-            touch(secondDown, start, 140, a, b)
-            touch(thirdDown, start, 280, a, b, c)
-            touch(MotionEvent.ACTION_MOVE, start, 400, a, b, moved)
-            touch(thirdUp, start, 520, a, b, moved)
-            touch(secondUp, start, 560, a, b)
-            touch(MotionEvent.ACTION_UP, start, 600, a)
-        }
-        rule.waitForIdle()
-        assertEquals(2, drawing.strokes.size)
-        assertEquals(Place(), drawing.place)
-
-        // The second one is up before the third comes: that is not a tap with two
-        rule.runOnUiThread {
-            drawing.undo()
-            val start = SystemClock.uptimeMillis()
-            touch(MotionEvent.ACTION_DOWN, start, 0, a)
-            touch(secondDown, start, 40, a, b)
-            touch(secondUp, start, 110, a, b)
-            touch(secondDown, start, 130, a, c)
-            touch(secondUp, start, 220, a, c)
-            touch(MotionEvent.ACTION_UP, start, 240, a)
-        }
-        rule.waitForIdle()
-        assertEquals(2, drawing.strokes.size)
     }
 
     @Test

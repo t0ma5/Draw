@@ -9,8 +9,8 @@ Nothing is built, locally or on GitHub, before the owner says so.
 The owner tried it on a phone: it works well. Not checked on their own: TalkBack and the largest font size. A push to `main` starts a build, except when only
 `.md` files changed. It is signed with the key of Gallery (owner, 27 December 2026).
 
-**28 December 2026:** six additions are written: bring back the last drawing, taps to undo and redo, hold to straighten, full screen,
-save as SVG, and a message when there is nothing to save. How the taps and the hold feel can only be tried on a phone.
+**28 December 2026:** six additions are written: bring back the last drawing, tap to undo, hold to straighten, full screen,
+save as SVG, and a message when there is nothing to save. How the tap and the hold feel can only be tried on a phone.
 The same day, after 0.1.6: save and open a drawing with one "Save" entry that asks, whole lines for the eraser, lines that snap, filled
 shapes and a grid.
 
@@ -19,7 +19,7 @@ shapes and a grid.
 - Black background and white line by default.
 - Pen, eraser, thickness, colors, undo and redo, zoom with two fingers, straight lines and shapes.
 - One canvas. The app opens on the last drawing. No list of drawings.
-- 28 December 2026: bring back the last drawing, taps to undo and redo, hold to straighten, full screen, SVG. No pen for tablets.
+- 28 December 2026: bring back the last drawing, tap to undo, hold to straighten, full screen, SVG. No pen for tablets.
 - 28 December 2026, second round: one "Save" that asks for picture, SVG or drawing, "Open drawing", erase whole lines, snapping lines,
   filled shapes, grid.
 - The canvas has no edges. Zoom from 0.5% to 2000% (27 December 2026, it was 5% before). There must be a limit: positions are
@@ -58,10 +58,8 @@ There is one page and a settings page.
   of the drawing, because it can come from a phone with another screen.
 - **Erase whole lines** is a switch above the tools, under the thickness of the eraser. One move is one step for undo. It takes only what can
   be seen: not a part that was rubbed out, and not what is under a filled shape.
-- **A tap** with two fingers undoes, with three it redoes. Two must be quick: down together and up within 0.3 seconds, without moving.
-  Three get 0.7 seconds and may slide a little, because three fingers are never that even (0.1.6 was too strict). Every finger that came
-  down counts, also when another was up again by then. A message says "Undone" with a button to redo, or a tap that wasn't meant could
-  take a line away unseen. Some phones use three fingers for a screenshot, and then only the button works.
+- **A tap** with two fingers undoes: down together and up within 0.3 seconds, without moving. A message says "Undone" with a button to
+  redo, or a tap that wasn't meant could take a line away unseen.
 - **Hold**: half a second of rest at the end of a pen line makes it straight, but only if it is nearly straight already. Until the
   finger is lifted, the end still follows it. So a rest after a straight part, at the corner of an "L", makes one line of it all: lift the
   finger there, or undo.

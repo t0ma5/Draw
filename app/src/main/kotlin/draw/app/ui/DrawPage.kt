@@ -110,7 +110,6 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
     val broughtBackText = stringResource(R.string.brought_back)
     val undoneText = stringResource(R.string.undone)
     val redoLabel = stringResource(R.string.redo)
-    val redoneText = stringResource(R.string.redone)
     val fullText = stringResource(R.string.full_screen_note)
     val savingText = stringResource(R.string.saving)
     val savedText = stringResource(R.string.saved)
@@ -325,14 +324,11 @@ fun DrawPage(app: DrawApp, messages: Messages, kind: Kind, onKind: (Kind) -> Uni
                     it.contentDescription = canvasLabel
                     it.onTouch = { panel = null }
                     it.onDrawn = { messages.clear() }
-                    it.onTap = { fingers ->
+                    it.onTap = {
                         // Said in words, or a tap that wasn't meant could take a line away unseen
-                        if (fingers == 2 && drawing.canUndo) {
+                        if (drawing.canUndo) {
                             drawing.undo()
                             messages.show(undoneText, redoLabel) { drawing.redo() }
-                        } else if (fingers == 3 && drawing.canRedo) {
-                            drawing.redo()
-                            messages.show(redoneText)
                         }
                     }
                     it.kind = kind
